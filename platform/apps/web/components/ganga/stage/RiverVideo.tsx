@@ -131,11 +131,11 @@ export function LoopVideo({ src, poster: posterSrc, className = "", fit = "objec
 }
 
 /** The night river at the ghat. */
-export function RiverVideo({ className = "" }: { className?: string }) {
-  return <LoopVideo src="/ganga/bg-night.mp4" poster="/ganga/bg-night-poster.webp" className={className} />;
+export function RiverVideo({ className = "", fit }: { className?: string; fit?: string }) {
+  return <LoopVideo src="/ganga/bg-night.mp4" poster="/ganga/bg-night-poster.webp" className={className} fit={fit} />;
 }
 
 /** The river at first light. */
-export function DawnRiverVideo({ className = "" }: { className?: string }) {
-  return <LoopVideo src="/ganga/bg-dawn.mp4" poster="/ganga/bg-dawn-poster.webp" className={className} />;
+export function DawnRiverVideo({ className = "", fit }: { className?: string; fit?: string }) {
+  return <LoopVideo src="/ganga/bg-dawn.mp4" poster="/ganga/bg-dawn-poster.webp" className={className} fit={fit} />;
 }

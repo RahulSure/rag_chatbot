@@ -31,7 +31,11 @@ function Marigold({ x, y, r, shade }: { x: number; y: number; r: number; shade: 
   );
 }
 
-export function DiyaSprite({ size = 112, lit = true, seed = 0, chit = true }: { size?: number; lit?: boolean; seed?: number; chit?: boolean }) {
+export function DiyaSprite({ size = 112, lit = true, seed = 0, chit = true, grounded = false }: {
+  size?: number; lit?: boolean; seed?: number; chit?: boolean;
+  /** resting on stone, not water: no wake or bobbing, a contact shadow instead */
+  grounded?: boolean;
+}) {
   const bob = { animationDelay: `${-(seed % 7) * 0.63}s`, animationDuration: `${3.6 + (seed % 5) * 0.45}s` };
   const flame = { animationDelay: `${-(seed % 5) * 0.37}s`, animationDuration: `${1.25 + (seed % 4) * 0.22}s` };
   const innerFlame = { animationDelay: `${-(seed % 3) * 0.29}s`, animationDuration: `${1.05 + (seed % 5) * 0.17}s` };
@@ -68,11 +72,17 @@ export function DiyaSprite({ size = 112, lit = true, seed = 0, chit = true }: { 
         </linearGradient>
       </defs>
 
-      <ellipse className="ganga-ring" style={{ animationDelay: `${-(seed % 6) * 0.53}s` }}
-               cx="0" cy="10" rx="30" ry="4.6" fill="none" stroke="#ffd27a" strokeOpacity="0.38" strokeWidth="1" />
-      <g className="ganga-bob" style={bob}>
+      {!grounded && (
+        <ellipse className="ganga-ring" style={{ animationDelay: `${-(seed % 6) * 0.53}s` }}
+                 cx="0" cy="10" rx="30" ry="4.6" fill="none" stroke="#ffd27a" strokeOpacity="0.38" strokeWidth="1" />
+      )}
+      {grounded && (<>
+        <ellipse cx="2" cy="11.5" rx="34" ry="5.5" fill="#000" opacity="0.28" />
+        <ellipse cx="1" cy="11.2" rx="25" ry="2.8" fill="#000" opacity="0.5" />
+      </>)}
+      <g className={grounded ? undefined : "ganga-bob"} style={grounded ? undefined : bob}>
         {lit && <ellipse cx="0" cy="-6" rx="44" ry="28" fill="url(#dn-halo-wide)" />}
-        <ellipse cx="0" cy="10" rx="30" ry="4.4" fill="#000" opacity="0.32" />
+        {!grounded && <ellipse cx="0" cy="10" rx="30" ry="4.4" fill="#000" opacity="0.32" />}
 
         {/* inside of the bowl, in shadow */}
         <ellipse cx="0" cy="-1.5" rx="31" ry="7.5" fill="#2c3313" />

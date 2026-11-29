@@ -1,115 +1,218 @@
 "use client";
 
+/**
+ * Remedies for what you're going through. The user describes their situation in
+ * their own words and Sadhak answers from its remedy library - switch words,
+ * Bach flower remedies, sacred sounds, Reiki - choosing what suits them, with
+ * how to use it. A follow-up keeps the conversation's context. Below, what the
+ * library offers and how switch words are used.
+ */
+
 import Link from "next/link";
-import { useState } from "react";
-import { Check, MessageCircle, Search } from "lucide-react";
-import { findSwitchWords, type SwitchWordResult } from "@/lib/api";
-import { useLanguage } from "@/lib/i18n";
-import type { Pair } from "@/lib/jyotish-text";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, Copy, HeartPulse, Loader2, RotateCcw, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { askRemedy } from "@/lib/api";
+import { useLanguage, type Key } from "@/lib/i18n";
 
-// Common needs, searched in English because the posts are written in English.
-const NEEDS: { label: Pair; q: string }[] = [
-  { label: ["Confidence", "आत्मविश्वास"], q: "confidence and courage" },
-  { label: ["Money", "धन"], q: "money problems and financial growth" },
-  { label: ["Job and career", "नौकरी और करियर"], q: "getting a job and career growth" },
-  { label: ["Marriage", "विवाह"], q: "marriage delay and finding a partner" },
-  { label: ["Relationships", "संबंध"], q: "harmony in relationships and family" },
-  { label: ["Exams and study", "परीक्षा और पढ़ाई"], q: "concentration for study and exams" },
-  { label: ["Fear and worry", "भय और चिंता"], q: "fear anxiety and worry" },
-  { label: ["Decisions", "निर्णय"], q: "confusion and making decisions" },
-  { label: ["Sleep", "नींद"], q: "sleeplessness and good sleep" },
-  { label: ["Health support", "स्वास्थ्य सहायता"], q: "physical problems and healing" },
-];
+const NEEDS = ["confidence", "money", "job", "marriage", "family", "study", "fear", "sleep", "health"] as const;
+const WAITS: Key[] = ["sw2.wait1", "sw2.wait2", "sw2.wait3"];
+const OFFERS = [1, 2, 3, 4, 5] as const;
 
-export function SwitchWordsApp() {
-  const { lang, t } = useLanguage();
-  const hi = lang === "hi";
-  const [query, setQuery] = useState("");
-  const [asked, setAsked] = useState("");
-  const [results, setResults] = useState<SwitchWordResult[] | null>(null);
-  const [busy, setBusy] = useState(false);
+interface Turn { who: "you" | "sadhak"; text: string }
+
+// A switch word or combination as Sadhak writes it: capitals inside quotes.
+const SWITCH = /(["“‘]\s*[A-Z][A-Z0-9 ,\-–]*[A-Z0-9]\s*["”’])/g;
+const IS_SWITCH = /^["“‘]\s*[A-Z][A-Z0-9 ,\-–]*[A-Z0-9]\s*["”’]$/; // not global: .test() keeps no state
+
+/** Sadhak's answer as paragraphs, with every switch word set as a pill you can tap to copy. */
+function Answer({ text }: { text: string }) {
+  const { t } = useLanguage();
   const [copied, setCopied] = useState<string | null>(null);
-
-  const run = async (q: string, shown = q) => {
-    const text = q.trim();
-    if (text.length < 2) return;
-    setAsked(shown.trim());
-    setBusy(true);
-    try {
-      setResults(await findSwitchWords(text));
-    } catch {
-      setResults([]);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const copy = (w: string) => {
     navigator.clipboard?.writeText(w);
     setCopied(w);
     setTimeout(() => setCopied(null), 1500);
   };
+  const blocks = text.split(/\n{2,}/);
+  return (
+    <div className="space-y-3 leading-relaxed text-cosmic-200">
+      {blocks.map((block, b) => {
+        const lines = block.split("\n");
+        // A short first line without a full stop reads as a heading.
+        const heading = lines.length > 1 && lines[0].length < 70 && !/[.।?!]$/.test(lines[0].trim());
+        return (
+          <div key={b}>
+            {heading && <p className="font-serif text-lg text-foreground">{lines[0]}</p>}
+            {(heading ? lines.slice(1) : lines).map((line, i) => (
+              <p key={i} className={i > 0 || heading ? "mt-1" : undefined}>
+                {line.split(SWITCH).map((part, j) => {
+                  if (!IS_SWITCH.test(part)) return <span key={j}>{part}</span>;
+                  const word = part.replace(/^["“‘\s]+|["”’\s]+$/g, "");
+                  return (
+                    <button key={j} type="button" onClick={() => copy(word)} title={t("sw2.copyHint")}
+                            className="mx-0.5 inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 align-baseline font-mono text-[0.85em] font-semibold tracking-wide text-gold transition-colors hover:bg-gold/20">
+                      {word}
+                      {copied === word ? <Check size={12} aria-label={t("sw2.copied")} /> : <Copy size={12} aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </p>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function SwitchWordsApp() {
+  const { t } = useLanguage();
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [wait, setWait] = useState(0);
+  const [error, setError] = useState<Key | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // While Sadhak reads, say what it is doing.
+  useEffect(() => {
+    if (!busy) return;
+    setWait(0);
+    const timer = setInterval(() => setWait((w) => Math.min(w + 1, WAITS.length - 1)), 9000);
+    return () => clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => {
+    if (turns.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [turns.length, busy]);
+
+  const ask = async (question: string) => {
+    const q = question.trim();
+    if (q.length < 3 || busy) return;
+    const history = turns.map((x) => `${x.who === "you" ? "User" : "Sadhak"}: ${x.text}`).join("\n\n");
+    setTurns((cur) => [...cur, { who: "you", text: q }]);
+    setDraft("");
+    setError(null);
+    setBusy(true);
+    try {
+      const { answer } = await askRemedy(q, history);
+      setTurns((cur) => [...cur, { who: "sadhak", text: answer }]);
+    } catch (e) {
+      setError(e instanceof Error && e.message === "limit" ? "sw2.limit" : "sw2.error");
+      setTurns((cur) => cur.slice(0, -1));
+      setDraft(q);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const started = turns.length > 0 || busy;
+  const lastQuestion = [...turns].reverse().find((x) => x.who === "you")?.text ?? "";
 
   return (
-    <div className="space-y-10">
-      <form onSubmit={(e) => { e.preventDefault(); run(query); }} className="mx-auto max-w-2xl">
-        <div className="flex gap-2 rounded-xl border border-line bg-surface p-1.5 transition-colors focus-within:border-gold/60">
-          <label htmlFor="sw-q" className="sr-only">{t("sw.placeholder")}</label>
-          <input id="sw-q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("sw.placeholder")}
-                 className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-base text-foreground placeholder:text-cosmic-500 focus:outline-none focus-visible:shadow-none" />
-          <button type="submit" className="btn-gold shrink-0 px-5 py-2.5"><Search size={16} aria-hidden="true" /> {t("sw.search")}</button>
-        </div>
-        <p className="label-caps mb-3 mt-6 text-center text-[0.68rem]">{t("sw.try")}</p>
-        <ul className="flex flex-wrap justify-center gap-2">
-          {NEEDS.map((n) => (
-            <li key={n.q}>
-              <button type="button" onClick={() => { setQuery(hi ? n.label[1] : n.label[0]); run(n.q, hi ? n.label[1] : n.label[0]); }}
-                      className="rounded-full border border-line px-4 py-1.5 text-sm text-cosmic-300 transition-colors hover:border-gold/50 hover:text-foreground">
-                {hi ? n.label[1] : n.label[0]}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </form>
-
-      {busy && <p className="text-center text-cosmic-400">{t("sw.searching")}</p>}
-      {!busy && results && results.length === 0 && <p className="text-center text-cosmic-400">{t("sw.none")}</p>}
-      {!busy && results && results.length > 0 && (
-        <section aria-live="polite">
-          <p className="mb-4 text-center text-xs text-cosmic-500">{t("sw.copy")}</p>
-          <ul className="grid gap-4 md:grid-cols-2">
-            {results.map((r) => (
-              <li key={r.title + r.excerpt.slice(0, 20)} className="flex flex-col rounded-2xl border border-line bg-surface p-6">
-                <h2 className="font-serif text-xl text-foreground">{r.title}</h2>
-                <ul className="mt-4 flex flex-wrap gap-2">
-                  {r.switch_words.map((w) => (
-                    <li key={w}>
-                      <button type="button" onClick={() => copy(w)} title={t("sw.copy")}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-gold/50 bg-gold/10 px-3 py-1.5 text-sm font-medium tracking-[0.12em] text-gold transition-colors hover:bg-gold/20">
-                        {copied === w && <Check size={13} aria-hidden="true" />}
-                        {w}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-4 text-sm leading-relaxed text-cosmic-400">{r.excerpt}…</p>
-                <Link href={`/chat?q=${encodeURIComponent(hi
-                  ? `${asked} के लिए स्विच वर्ड्स "${r.switch_words.slice(0, 3).join('", "')}" हैं। इनका जप कैसे और कितनी बार करें?`
-                  : `For ${asked}, the switch words are "${r.switch_words.slice(0, 3).join('", "')}". How and how often should I chant them?`)}`}
-                      className="mt-auto inline-flex items-center gap-1.5 pt-5 text-sm text-gold hover:underline">
-                  <MessageCircle size={14} aria-hidden="true" /> {t("sw.ask")}
-                </Link>
+    <div className="space-y-16">
+      {/* the conversation */}
+      <section aria-label={t("sw2.ask")} className="mx-auto max-w-3xl">
+        {started && (
+          <ol className="mb-5 space-y-4">
+            {turns.map((turn, i) => (
+              <li key={i} className={turn.who === "you" ? "flex justify-end" : undefined}>
+                {turn.who === "you" ? (
+                  <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-gold/15 px-4 py-3 leading-relaxed text-foreground">{turn.text}</p>
+                ) : (
+                  <article className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+                    <p className="label-caps mb-3 flex items-center gap-2 text-[0.68rem]"><Sparkles size={13} aria-hidden="true" /> {t("sw2.sadhak")}</p>
+                    <Answer text={turn.text} />
+                  </article>
+                )}
               </li>
             ))}
-          </ul>
-        </section>
-      )}
+            {busy && (
+              <li className="rounded-2xl border border-line bg-surface p-5" role="status">
+                <p className="flex items-center gap-2.5 text-foreground"><Loader2 size={16} className="animate-spin text-gold" aria-hidden="true" /> {t(WAITS[wait])}</p>
+                <p className="mt-1.5 text-sm text-cosmic-500">{t("sw2.waitNote")}</p>
+              </li>
+            )}
+          </ol>
+        )}
+        <div ref={endRef} />
 
-      <section className="mx-auto max-w-3xl rounded-2xl border border-line bg-surface-2/60 p-6 text-center sm:p-8">
-        <h2 className="font-serif text-2xl text-foreground">{t("sw.howTitle")}</h2>
-        <p className="mt-3 leading-relaxed text-cosmic-300">{t("sw.how")}</p>
-        <p className="mt-4 text-sm text-cosmic-400">{t("sw.health")}</p>
-        <p className="mt-2 text-xs text-cosmic-500">{t("sw.credit")}</p>
+        <form onSubmit={(e) => { e.preventDefault(); ask(draft); }}
+              className="rounded-2xl border border-line bg-surface p-4 shadow-cosmic sm:p-5">
+          {!started && <label htmlFor="sw-ask" className="block font-serif text-2xl text-foreground">{t("sw2.ask")}</label>}
+          <textarea id="sw-ask" value={draft} onChange={(e) => setDraft(e.target.value)} rows={started ? 2 : 3} maxLength={1500}
+                    aria-label={started ? t("sw2.followUp") : undefined}
+                    placeholder={started ? t("sw2.followUp") : t("sw2.placeholder")}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(draft); } }}
+                    className={`${started ? "" : "mt-3 "}w-full resize-none rounded-xl border border-line bg-surface-2 px-4 py-3 text-base leading-relaxed text-foreground placeholder:text-cosmic-500 focus:border-gold/60 focus:outline-none`} />
+          {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{t(error)}</p>}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="submit" disabled={busy || draft.trim().length < 3} className="btn-gold px-5 py-2.5 disabled:opacity-60">
+              <Send size={16} aria-hidden="true" /> {t("sw2.send")}
+            </button>
+            {started && !busy && (<>
+              <button type="button" onClick={() => { setTurns([]); setError(null); }} className="btn-ghost px-4 py-2.5 text-sm">
+                <RotateCcw size={14} aria-hidden="true" /> {t("sw2.newTopic")}
+              </button>
+              <Link href={`/chat?q=${encodeURIComponent(lastQuestion)}`} className="ml-auto inline-flex items-center gap-1.5 text-sm text-gold hover:underline">
+                {t("sw2.inChat")} <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </>)}
+          </div>
+        </form>
+
+        {!started && (
+          <div className="mt-6">
+            <p className="label-caps text-[0.68rem]">{t("sw2.starters")}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {NEEDS.map((n) => (
+                <button key={n} type="button" onClick={() => ask(t(`sw2.need.${n}` as Key))}
+                        className="rounded-full border border-line px-4 py-2 text-sm text-cosmic-300 transition-colors hover:border-gold/50 hover:text-foreground">
+                  {t(`sw2.need.label.${n}` as Key)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* what the library offers */}
+      <section aria-labelledby="sw-offer" className="mx-auto max-w-5xl">
+        <p className="label-caps">{t("sw2.offerLabel")}</p>
+        <h2 id="sw-offer" className="mt-3 max-w-3xl font-serif text-3xl leading-tight text-foreground sm:text-4xl">{t("sw2.offerLead")}</h2>
+        <ol className="mt-8 grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+          {OFFERS.map((n) => (
+            <li key={n} className="bg-surface p-6">
+              <p className="font-serif text-2xl text-gold lining-nums">{String(n).padStart(2, "0")}</p>
+              <h3 className="mt-2 font-serif text-xl text-foreground">{t(`sw2.o${n}.title` as Key)}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-cosmic-300">{t(`sw2.o${n}.body` as Key)}</p>
+            </li>
+          ))}
+          <li className="flex flex-col justify-center bg-surface p-6">
+            <button type="button" onClick={() => document.getElementById("sw-ask")?.focus()}
+                    className="btn-ghost self-start px-5 py-2.5"><Send size={15} aria-hidden="true" /> {t("sw2.send")}</button>
+          </li>
+        </ol>
+      </section>
+
+      {/* how they work, and what to keep in mind */}
+      <section className="mx-auto grid max-w-5xl gap-10 lg:grid-cols-[1.2fr_0.8fr]">
+        <div>
+          <p className="label-caps">{t("sw2.howLabel")}</p>
+          <div className="mt-4 space-y-4 text-lg leading-relaxed text-cosmic-200">
+            <p>{t("sw2.how1")}</p>
+            <p>{t("sw2.how2")}</p>
+            <p>{t("sw2.how3")}</p>
+          </div>
+        </div>
+        <aside className="rounded-2xl border border-line bg-surface p-6">
+          <p className="label-caps flex items-center gap-2"><ShieldCheck size={14} aria-hidden="true" /> {t("sw2.careLabel")}</p>
+          <ul className="mt-4 space-y-3 text-sm leading-relaxed text-cosmic-300">
+            <li className="flex gap-2.5"><HeartPulse size={16} className="mt-0.5 shrink-0 text-gold" aria-hidden="true" />{t("sw2.care1")}</li>
+            <li className="flex gap-2.5"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-gold" aria-hidden="true" />{t("sw2.care2")}</li>
+            <li className="flex gap-2.5"><Sparkles size={16} className="mt-0.5 shrink-0 text-gold" aria-hidden="true" />{t("sw2.care3")}</li>
+          </ul>
+        </aside>
       </section>
     </div>
   );

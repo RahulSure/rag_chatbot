@@ -1,12 +1,48 @@
 """
-Switch-word finder — meaning search over the remedy posts.
+Switch words and remedies.
+
+`POST /switchwords/ask` is the remedies page: the user describes what they are
+going through and Sadhak answers from the remedy library alone (switch words,
+Bach flower remedies, sacred sounds, Reiki, affirmations), every switch word
+checked against its source. `GET /switchwords` is the older meaning search.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+
+from apps.api.middleware import query_rate_limiter
+from services.ganga.moderation import _CRISIS
 
 router = APIRouter(prefix="/switchwords", tags=["Switch words"])
+
+CRISIS_REPLY = {
+    "en": ("What you are carrying sounds very heavy, and you deserve real support right now. Please talk to someone today: "
+           "in India, call Tele-MANAS on 14416 (free, any hour), or 112 in an emergency. Elsewhere, call your local "
+           "emergency number. When you feel steadier, Sadhak is here, and so are gentle practices for peace."),
+    "hi": ("आप जो उठा रहे हैं वह बहुत भारी लगता है, और आपको अभी वास्तविक सहारे की ज़रूरत है। कृपया आज ही किसी से बात करें: "
+           "भारत में टेली-मानस 14416 (निःशुल्क, किसी भी समय) या आपात स्थिति में 112 पर कॉल करें। जब मन थोड़ा स्थिर हो, "
+           "साधक यहाँ है, और शांति के सरल उपाय भी।"),
+}
+
+
+class RemedyAsk(BaseModel):
+    question: str = Field(..., min_length=3, max_length=1500)
+    history: str = Field("", max_length=6000, description="Earlier turns on this page, so a follow-up keeps its context")
+
+
+@router.post("/ask", dependencies=[Depends(query_rate_limiter)])
+def ask_for_remedy(req: RemedyAsk):
+    """Sadhak's answer to what the user is going through, from the remedy library only."""
+    question = req.question.strip()
+    if _CRISIS.search(question):
+        hindi = sum("ऀ" <= c <= "ॿ" for c in question) > len(question) * 0.2
+        return {"answer": CRISIS_REPLY["hi" if hindi else "en"], "crisis": True}
+    from rag.answer import answer_remedy
+
+    answer, _sources = answer_remedy(question, req.history.strip())
+    return {"answer": answer, "crisis": False}
 
 
 @router.get("")

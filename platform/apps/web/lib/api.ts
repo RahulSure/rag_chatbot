@@ -526,6 +526,18 @@ export async function findSwitchWords(q: string, limit = 8): Promise<SwitchWordR
   return res.json();
 }
 
+/** Sadhak's remedy for what the user is going through, from the remedy library only. Throws "limit" on 429. */
+export async function askRemedy(question: string, history = ""): Promise<{ answer: string; crisis: boolean }> {
+  const res = await fetch(`${API_BASE}/switchwords/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, history }),
+  });
+  if (res.status === 429) throw new Error("limit");
+  if (!res.ok) throw new Error("failed");
+  return res.json();
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Accounts (optional Google sign-in). The session is an httpOnly cookie set by
 // the API, so these calls — and sendQuery — must send credentials.

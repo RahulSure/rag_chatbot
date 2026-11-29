@@ -26,11 +26,24 @@ import { RiverFlow } from "./RiverFlow";
 import { DiyaSprite } from "./DiyaSprite";
 import { LampOnWater } from "./LampOnWater";
 import { Panel } from "./Panel";
+import { useIsDark } from "./RiverVideo";
 import { SceneBackdrop } from "./SceneBackdrop";
+import { Splash } from "./Splash";
 
 const SOUND_KEY = "sadhak_ganga_sound";
-// Where your dona waits on the stone ledge of the backdrop (fractions of the stage).
-const GHAT = { wide: { x: 0.17, y: 0.78 }, narrow: { x: 0.3, y: 0.75 } };
+// Where your dona waits: a spot on the stone in each backdrop photograph (1696 x 960), measured in
+// the photo itself so it stays on the stone however the picture is cropped to the screen.
+const PHOTO = { w: 1696, h: 960 };
+const GHAT_SPOT = { night: { u: 0.36, v: 0.845 }, dawn: { u: 0.205, v: 0.815 } };
+
+/** A point of the backdrop photo on the stage, through the same object-cover crop the browser applies. */
+function photoPoint(spot: { u: number; v: number }, w: number, h: number, narrow: boolean) {
+  const s = Math.max(w / PHOTO.w, h / PHOTO.h);
+  const dw = PHOTO.w * s;
+  const dh = PHOTO.h * s;
+  const posX = narrow ? 0.2 : 0.5; // STAGE_FIT: object-[20%_center] on phones, centred from 640 px up
+  return { x: (w - dw) * posX + spot.u * dw, y: (h - dh) * 0.5 + spot.v * dh };
+}
 
 const ACTION_MARK: Record<string, string> = { blessed: "🙏", replied: "✉️" };
 
@@ -42,6 +55,9 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
   const stageRef = useRef<HTMLDivElement>(null);
 
   const [narrow, setNarrow] = useState(false);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const dark = useIsDark();
+  const [splash, setSplash] = useState<{ left: string; top: string; key: number } | null>(null);
   const [data, setData] = useState<{ diyas: CaughtDiya[]; share: number; left: number } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -50,7 +66,7 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
   const [pending, setPending] = useState<{ kind: DiyaKind; text: string } | null>(null);
   const [rollIn, setRollIn] = useState<{ path: RollPath; next: { kind: DiyaKind; text: string } } | null>(null);
   const [ghatKey, setGhatKey] = useState(0); // remounts the ghat diya so a missed drop springs back
-  const [sail, setSail] = useState<{ left: number; top: number; dx: number } | null>(null);
+  const [sail, setSail] = useState<{ x: number; y: number; entry: { x: number; y: number } | null; end: number } | null>(null);
   const [floated, setFloated] = useState(0);
   const [panel, setPanel] = useState<"mine" | "letters" | "about" | null>(null);
   const [thread, setThread] = useState<string | null>(null);
@@ -66,7 +82,11 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
   }, []);
 
   useEffect(() => {
-    const measure = () => setNarrow((stageRef.current?.clientWidth ?? window.innerWidth) < 640);
+    const measure = () => {
+      const w = stageRef.current?.clientWidth ?? window.innerWidth;
+      setNarrow(w < 640);
+      setBox({ w, h: stageRef.current?.clientHeight ?? window.innerHeight });
+    };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
@@ -106,22 +126,30 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
     setTimeout(() => setToast(null), 4000);
   }, []);
 
+  const ghat = photoPoint(dark === false ? GHAT_SPOT.dawn : GHAT_SPOT.night, box.w, box.h, narrow);
+
   async function floatNow(drop?: { px: number; py: number }) {
     if (!pending || busyRef.current) return;
     busyRef.current = true;
     const rect = stageRef.current?.getBoundingClientRect();
-    const ghat = narrow ? GHAT.narrow : GHAT.wide;
     try {
       await gangaApi.float(pending.kind, pending.text);
       try { navigator.vibrate?.(30); } catch { /* no haptics */ }
-      sfx("plip");
       setPending(null);
       setFloated((n) => n + 1);
       if (rect && !still) {
-        const px = drop?.px ?? ghat.x;
-        const left = px * 100;
-        const top = (drop?.py ?? ghat.y) * 100;
-        setSail({ left, top, dx: (1.2 - px) * rect.width });
+        if (drop) {
+          // carried onto the water: it is already there
+          const at = { x: drop.px * rect.width, y: drop.py * rect.height };
+          setSail({ ...at, entry: null, end: rect.width + 160 });
+          setSplash({ left: `${at.x}px`, top: `${at.y}px`, key: Date.now() });
+          sfx("plip");
+        } else {
+          // tapped on the stone: it steps off the ghat into the river, then the current takes it
+          const entry = { x: Math.min(rect.width * 0.92, ghat.x + rect.width * 0.14), y: Math.max(rect.height * 0.6, ghat.y - rect.height * 0.08) };
+          setSail({ x: ghat.x, y: ghat.y, entry, end: rect.width + 160 });
+          setTimeout(() => { setSplash({ left: `${entry.x}px`, top: `${entry.y}px`, key: Date.now() }); sfx("plip"); }, 1100);
+        }
       }
       say(t("ganga.stage.floated"));
     } catch (e) {
@@ -182,24 +210,31 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
         </div>
       )}
 
-      {/* a freshly floated diya sailing downstream */}
+      {/* a freshly floated dona: off the stone into the river, then away with the current */}
       <AnimatePresence>
         {sail && (
-          <motion.div key="sail" className="pointer-events-none absolute" style={{ left: `${sail.left}%`, top: `${sail.top}%` }}
-                      initial={{ x: 0, y: 0, scale: 1.1, rotate: 0 }}
-                      animate={{ x: [0, sail.dx * 0.3, sail.dx], y: [0, -12, -30], scale: [1.1, 0.95, 0.78], rotate: [0, 2.5, -1.5] }}
+          <motion.div key="sail" className="pointer-events-none absolute left-0 top-0 z-20" aria-hidden="true"
+                      initial={{ x: sail.x, y: sail.y, scale: 1, opacity: 1 }}
+                      animate={sail.entry
+                        ? { x: [sail.x, (sail.x + sail.entry.x) / 2, sail.entry.x, sail.end],
+                            y: [sail.y, sail.entry.y - 44, sail.entry.y, sail.entry.y - 26],
+                            scale: [1, 1.04, 0.92, 0.72] }
+                        : { x: [sail.x, sail.end], y: [sail.y, sail.y - 24], scale: [0.95, 0.72] }}
                       exit={{ opacity: 0 }}
-                      transition={{ duration: 10, times: [0, 0.42, 1], ease: "easeInOut" }}
-                      onAnimationComplete={() => setSail(null)} aria-hidden="true">
-            <LampOnWater size={110} seed={2} />
+                      transition={sail.entry
+                        ? { duration: 13, times: [0, 0.045, 0.09, 1], ease: ["easeOut", "easeIn", "easeInOut"] }
+                        : { duration: 12, ease: "easeInOut" }}
+                      onAnimationComplete={() => setSail(null)}>
+            <div className="-translate-x-1/2 -translate-y-[86%]"><LampOnWater size={128} seed={2} /></div>
           </motion.div>
         )}
       </AnimatePresence>
+      {splash && <Splash key={splash.key} left={splash.left} top={splash.top} />}
 
       {/* your written diya, lit and waiting on the ghat's stone ledge: tap it, or drag it onto the water */}
       {pending && (
-        <div key={ghatKey} className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
-             style={{ left: `${(narrow ? GHAT.narrow : GHAT.wide).x * 100}%`, top: `${(narrow ? GHAT.narrow : GHAT.wide).y * 100}%` }}>
+        <div key={ghatKey} className="absolute z-20 -translate-x-1/2 -translate-y-[90%]"
+             style={{ left: ghat.x, top: ghat.y, visibility: box.w ? "visible" : "hidden" }}>
           <motion.div
             drag={!still}
             dragMomentum={false}
@@ -219,9 +254,10 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
             animate={{ scale: 1, opacity: 1 }}
             transition={{ type: "spring", stiffness: 260, damping: 18 }}
           >
-            <DiyaSprite size={128} seed={5} />
+            <DiyaSprite size={128} seed={5} grounded />
           </motion.div>
-          <p className="ganga-caption mt-2 w-56 -translate-x-[22%] text-center text-[13px] leading-snug">
+          {/* the hint sits above the dona, kept on screen near either edge */}
+          <p className={`ganga-caption absolute bottom-full mb-2 w-52 text-[13px] leading-snug ${ghat.x < 120 ? "left-0 text-left" : ghat.x > box.w - 120 ? "right-0 text-right" : "left-1/2 -translate-x-1/2 text-center"}`}>
             {still ? t("ganga.stage.setAfloatHint") : t("ganga.stage.dragHint")}
           </p>
           <button type="button" onClick={() => floatNow()} className="sr-only focus:not-sr-only focus:mt-2 focus:block focus:rounded-full focus:bg-black/50 focus:px-3 focus:py-1 focus:text-xs focus:text-white">
@@ -315,10 +351,9 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
                           onLight={(kind, text, edge) => {
                             setCompose(null);
                             const stage = stageRef.current;
-                            const ghat = narrow ? GHAT.narrow : GHAT.wide;
                             if (edge && stage && !still) {
                               setPending(null);
-                              setRollIn({ path: { from: edge, to: { x: stage.clientWidth * ghat.x, y: stage.clientHeight * ghat.y } }, next: { kind, text } });
+                              setRollIn({ path: { from: edge, to: { x: ghat.x, y: ghat.y - 40 } }, next: { kind, text } });
                             } else {
                               setPending({ kind, text });
                               setGhatKey((k) => k + 1);

@@ -564,6 +564,74 @@ def _names_a_topic(text: str) -> bool:
     return any(_word_hit(q, sks) for _, _, sks in _book_index() for q in query_sks)
 
 
+# ── Remedy answers (the switch-words page) ─────────────────────────────────────
+
+REMEDY_PROMPT = """You are Sadhak, a caring spiritual companion. The user has come to the remedies page and described what they are going through. From the REMEDY SOURCES below, choose what suits their situation and give it to them.
+
+WHAT YOU MAY OFFER (only what the sources contain):
+- Switch words: short words or combinations chanted, written or thought for a purpose. Copy each one exactly as in ONE source, in CAPITALS inside quotes, e.g. "TOGETHER CHANGE ADJUST". Never combine, add to or alter a combination.
+- Bach flower remedies: name them exactly as the source does. Flower names may also be used as switch words when the source uses them that way.
+- Sacred sound combinations, Reiki or chakra practices, affirmations, visualisation or prayer, when a source gives them for this kind of situation.
+
+HOW TO ANSWER:
+1. Begin with one or two warm sentences that show you understood what they are going through.
+2. Then give one to three remedies that fit best, each under a short heading on its own line. For each: the exact switch words or remedy, one sentence on why it suits them, and how to use it.
+3. For the method, quote the source's own instruction sentence word for word in English (in a Hindi answer, give that sentence and then its Hindi meaning). Add no method, count, timing or step that the source does not state. If the source gives no method for switch words, say they are chanted whenever the need is felt. For Bach flowers, give how to take them only if the source says so; otherwise suggest a qualified practitioner.
+4. End with one short line of encouragement.
+
+RULES:
+- Never name the person who taught or wrote a source, and never mention any teacher, author, website, group or workshop. Never use the words "source", "article", "post" or "lists" about where a remedy comes from, in any language ("स्रोत", "लेख" included): present every remedy directly, in your own voice.
+- For illness or physical problems, offer remedies only as support alongside proper medical care, and say so. Never suggest avoiding, stopping or replacing a doctor's treatment or medicine.
+- Never give a remedy to influence or control another person's mind or choices. For love or relationships, offer remedies for the user's own peace, confidence and harmony.
+- Never promise results. If no source fits their situation, say so gently and suggest they share more, or ask Sadhak in the chat.
+- Plain text only: no markdown symbols such as ** or #. Headings on their own line; numbered steps if needed.
+- Reply in the same language as the user's message.
+
+CONVERSATION SO FAR:
+{history}
+
+REMEDY SOURCES:
+{sources}
+
+USER: {question}
+
+Write the whole answer in {language}.
+Your answer:"""
+
+REMEDY_SOURCES = 4
+REMEDY_PAGE_MIN_SCORE = 0.38  # the user came for a remedy, so cast a little wider than in chat
+
+
+def answer_remedy(question: str, history: str = "") -> tuple[str, list[Source]]:
+    """The switch-words page: what the user is going through, answered from the remedy library only.
+
+    Every switch word in the answer is checked against the sources; a draft that invents one is
+    rewritten once, and any line still unverifiable is dropped.
+    """
+    from rag.switchwords import best_posts
+
+    sources = [
+        Source(p["title"], _window(p["text"], p["chunk"]), True, p["book"], None, p["topic"], p["url"], p["chunk"][:300], True)
+        for p in best_posts(question, k=REMEDY_SOURCES, min_score=REMEDY_PAGE_MIN_SCORE)
+    ]
+    prompt = REMEDY_PROMPT.format(
+        history=history or "(none)",
+        sources=_format_sources(sources),
+        question=question,
+        language=answer_language(question),
+    )
+    answer = _complete(prompt, ANSWER_TEMPERATURE)
+    bad = unverified_switch_words(answer, sources)
+    if bad:
+        logger.warning("remedy answer contained unverified switch words, retrying: %s", bad)
+        answer = _complete(prompt + RETRY_SWITCH_NOTE.format(bad="\n".join(f"- {b}" for b in bad)), 0.0)
+        bad = unverified_switch_words(answer, sources)
+        if bad:
+            logger.warning("removing switch-word lines with no source match: %s", bad)
+            answer = _drop_lines_containing(answer, bad)
+    return answer.strip(), sources
+
+
 def answer_question(
     question: str,
     history: str = "",
