@@ -5,6 +5,7 @@ import { Footer } from "@/components/Footer";
 import { ThemeProvider, themeInitScript } from "@/components/ThemeProvider";
 import { LanguageProvider } from "@/lib/i18n";
 import { AuthProvider } from "@/lib/auth";
+import { ReportNudge } from "@/components/report/ReportNudge";
 import "@/styles/globals.css";
 
 // An elegant serif for headings, a quiet sans for reading.
@@ -96,6 +97,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {children}
             </main>
             <Footer />
+            <ReportNudge />
             </AuthProvider>
           </LanguageProvider>
         </ThemeProvider>

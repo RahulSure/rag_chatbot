@@ -500,6 +500,45 @@ html[lang="hi"] .ganga-ink { font-style: normal; }
 .btn-chit-primary:hover { background: #a3321f; border-color: #a3321f; }
 .btn-chit:disabled { opacity: 0.55; cursor: default; transform: none; }
 
+/*
+ * A page of the Kundli report: cream paper, ink and gold, in every theme. The tokens are
+ * re-pointed so reused components (the chart, tables, labels) print as ink on paper.
+ */
+.report-paper {
+  color-scheme: light;
+  --background: 251 246 236;
+  --foreground: 43 29 16;
+  --surface: 255 252 245;
+  --surface-2: 244 235 220;
+  --line: 222 204 176;
+  --accent: 140 96 28;
+  --accent-strong: 112 74 20;
+  --cosmic-50: 43 29 16;
+  --cosmic-100: 52 38 25;
+  --cosmic-200: 64 49 35;
+  --cosmic-300: 82 66 50;
+  --cosmic-400: 102 86 68;
+  --cosmic-500: 124 108 88;
+  --cosmic-600: 150 134 112;
+  --cosmic-700: 205 190 166;
+  --cosmic-800: 226 212 190;
+  --cosmic-900: 244 235 220;
+  --cosmic-950: 255 252 245;
+  position: relative;
+  width: 794px;
+  min-height: 1123px;
+  padding: 56px 60px 70px;
+  /* solid: html2canvas draws gradients that fade to transparent through grey */
+  background: #fbf6ec;
+  color: rgb(var(--foreground));
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.report-paper h2 { font-size: 26px; line-height: 1.2; }
+/* Spacing Devanagari apart breaks its clusters: in Hindi the report's small labels are set solid. */
+html[lang="hi"] .report-paper [class*="tracking-"] { letter-spacing: 0 !important; }
+.report-paper h3 { font-size: 18px; line-height: 1.25; }
+
 /* A name written on the night, not a UI pill */
 .ganga-caption {
   font-family: var(--font-serif), var(--font-serif-deva), Georgia, serif;

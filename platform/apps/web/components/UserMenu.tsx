@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { History, LogOut } from "lucide-react";
+import { FileText, History, LogOut } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 import type { User } from "@/lib/api";
@@ -88,6 +88,14 @@ export function UserMenu() {
             className="mt-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-cosmic-200 transition-colors hover:bg-gold/10 hover:text-foreground"
           >
             <History size={15} aria-hidden="true" /> {t("auth.history")}
+          </Link>
+          <Link
+            role="menuitem"
+            href="/report"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-cosmic-200 transition-colors hover:bg-gold/10 hover:text-foreground"
+          >
+            <FileText size={15} aria-hidden="true" /> {t("rep.menu")}
           </Link>
           <button
             role="menuitem"

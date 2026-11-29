@@ -32,12 +32,12 @@ interface Body {
 }
 
 const BODIES: Body[] = [
-  { name: "mercury", a: 92, size: 13, period: 24, start: 40, light: "#e4ddd4", base: "#9c958c", dark: "#2c2926" },
-  { name: "venus", a: 140, size: 21, period: 40, start: 200, light: "#fff3d6", base: "#d9b57a", dark: "#3a2a17" },
-  { name: "earth", a: 198, size: 22, period: 58, start: 310, light: "#d6f0ff", base: "#3f7fbf", dark: "#0b1a2e" },
-  { name: "mars", a: 262, size: 17, period: 88, start: 120, light: "#ffc3a8", base: "#b9532f", dark: "#2e120a" },
-  { name: "jupiter", a: 368, size: 54, period: 170, start: 255, light: "#fbe8cc", base: "#c9965f", dark: "#3a2414", bands: true },
-  { name: "saturn", a: 488, size: 44, period: 270, start: 20, light: "#fff1d0", base: "#d4b077", dark: "#3b2a14", ring: true },
+  { name: "mercury", a: 92, size: 22, period: 24, start: 40, light: "#e4ddd4", base: "#9c958c", dark: "#2c2926" },
+  { name: "venus", a: 140, size: 34, period: 40, start: 200, light: "#fff3d6", base: "#d9b57a", dark: "#3a2a17" },
+  { name: "earth", a: 198, size: 36, period: 58, start: 310, light: "#d6f0ff", base: "#3f7fbf", dark: "#0b1a2e" },
+  { name: "mars", a: 262, size: 28, period: 88, start: 120, light: "#ffc3a8", base: "#b9532f", dark: "#2e120a" },
+  { name: "jupiter", a: 368, size: 88, period: 170, start: 255, light: "#fbe8cc", base: "#c9965f", dark: "#3a2414", bands: true },
+  { name: "saturn", a: 488, size: 72, period: 270, start: 20, light: "#fff1d0", base: "#d4b077", dark: "#3b2a14", ring: true },
 ];
 
 const orbitArc = (a: number, upper: boolean) => {
@@ -79,10 +79,10 @@ export function NightOrrery({ className = "" }: { className?: string }) {
         const x = SUN.x + p.a * Math.cos(th);
         const y = SUN.y - p.a * TILT * Math.sin(th);
         const near = -Math.sin(th);                 // 1 at the near side, -1 behind the sun
-        const s = 1 + 0.14 * near;
+        const s = 1 + 0.3 * near;                  // near planets loom, far ones recede
         el.style.transform = `translate3d(${x * k}px, ${y * k}px, 0) translate(-50%, -50%) scale(${s})`;
         el.style.zIndex = near > 0 ? "30" : "10";
-        el.style.opacity = String(0.78 + 0.22 * (near + 1) / 2);
+        el.style.opacity = String(0.72 + 0.28 * (near + 1) / 2);
         // light from the sun's direction
         const dx = SUN.x - x;
         const dy = SUN.y - y;
