@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from rivervideo import TOOLS, load_env, make_loop
+from rivervideo import TOOLS, load_env, make_pendulum
 
 OUT_DIR = TOOLS.parents[1] / "apps" / "web" / "public" / "cosmos"
 
@@ -61,12 +61,12 @@ def main() -> None:
     raw.parent.mkdir(exist_ok=True)
     raw.write_bytes(httpx.get(url, timeout=300, follow_redirects=True).content)
     print(f"downloaded {raw} ({raw.stat().st_size // 1024} KB)", flush=True)
-    make_loop(raw, "hero.mp4", out_dir=OUT_DIR, slow=2.2, mode="palindrome")
+    make_pendulum(raw, "hero.mp4", out_dir=OUT_DIR)
 
 
 if __name__ == "__main__":
     load_env()
     if sys.argv[1:2] == ["--loop-only"]:
-        make_loop(Path(sys.argv[2]), "hero.mp4", out_dir=OUT_DIR, slow=2.2, mode="palindrome")
+        make_pendulum(Path(sys.argv[2]), "hero.mp4", out_dir=OUT_DIR)
     else:
         main()

@@ -81,6 +81,80 @@ def _frames(ffmpeg: str, path: Path) -> int:
     return int(re.findall(r"frame=\s*(\d+)", probe.stderr)[-1])
 
 
+def make_pendulum(raw: Path, out_name: str, out_dir: Path = WEB_PUBLIC, seconds: float = 26.0,
+                  width: int = 1280, trim: float = 0.12, dense_fps: int = 96) -> None:
+    """
+    An effortless loop for a moving camera: the clip is played forward and back
+    like a pendulum, eased so the motion slows smoothly to rest at each end and
+    gathers again - position follows (1 - cos 2*pi*u) / 2 - so nothing ever
+    reverses abruptly. Every output frame is a blend of the two nearest frames
+    of a densely interpolated copy, so even the slowest stretches glide. The
+    loop's last frame flows into its first; the poster is that first frame.
+    """
+    import math
+    import shutil
+    import tempfile
+
+    import imageio_ffmpeg
+    from PIL import Image
+
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / out_name
+    stem = Path(out_name).stem
+    work = Path(tempfile.mkdtemp(prefix=f"{stem}-", dir=TOOLS / "out"))
+    try:
+        # 1. Dense, motion-compensated in-between frames (the clip's first/last instants trimmed off).
+        d = _duration(ffmpeg, raw)
+        dense = work / "dense"
+        dense.mkdir()
+        print(f"interpolating to {dense_fps} fps...", flush=True)
+        subprocess.run([
+            ffmpeg, "-y", "-ss", f"{trim}", "-to", f"{d - trim}", "-i", str(raw), "-vf",
+            f"minterpolate=fps={dense_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=none,scale={width}:-2",
+            "-q:v", "2", str(dense / "%05d.jpg"),
+        ], check=True, capture_output=True)
+        frames = sorted(dense.glob("*.jpg"))
+        n = len(frames)
+
+        # 2. The eased pendulum, one blended frame per output frame.
+        m = round(seconds * 24)
+        cut = work / "cut"
+        cut.mkdir()
+        print(f"easing {n} frames into a {seconds:.0f}s pendulum loop ({m} frames)...", flush=True)
+        cache: dict[int, Image.Image] = {}
+
+        def frame(i: int) -> Image.Image:
+            if i not in cache:
+                if len(cache) > 6:
+                    cache.pop(next(iter(cache)))
+                cache[i] = Image.open(frames[i]).convert("RGB")
+            return cache[i]
+
+        for k in range(m):
+            s = (1 - math.cos(2 * math.pi * k / m)) / 2 * (n - 1)
+            i = min(int(s), n - 2)
+            img = Image.blend(frame(i), frame(i + 1), s - i)
+            img.save(cut / f"{k:05d}.jpg", quality=95)
+
+        # 3. Encode. Where the pendulum rests the picture is nearly still, so ordinary frames
+        #    just reuse the last image while a keyframe redraws it with fresh grain - a faint
+        #    pulse. So: one keyframe per loop (at its start, where playback always begins), the
+        #    starfield's grain calmed with a light temporal denoise, and keyframe quality equal
+        #    to every other frame's.
+        subprocess.run([
+            ffmpeg, "-y", "-framerate", "24", "-i", str(cut / "%05d.jpg"), "-an",
+            "-vf", "hqdn3d=1.2:1.2:5:5",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-x264-params", f"keyint={m}:min-keyint={m}:scenecut=0:ipratio=1.0:pbratio=1.0",
+            "-movflags", "+faststart", str(out),
+        ], check=True, capture_output=True)
+        print(f"published {out} ({out.stat().st_size // 1024} KB)", flush=True)
+        _poster(ffmpeg, out, out_dir, stem)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def make_loop(raw: Path, out_name: str = "bg-night.mp4", fade: float = 1.5, slow: float = 1.75,
               out_dir: Path = WEB_PUBLIC, width: int = 1280, mode: str = "crossfade") -> None:
     """
