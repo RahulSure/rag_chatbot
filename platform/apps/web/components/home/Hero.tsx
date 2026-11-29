@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { useT, type Key } from "@/lib/i18n";
-import { LoopVideo, useIsDark } from "@/components/ganga/stage/RiverVideo";
+import { useIsDark } from "@/components/ganga/stage/RiverVideo";
+import { NightOrrery } from "./NightOrrery";
 import { DawnSky } from "./DawnSky";
 
 const SUGGESTIONS: Key[] = ["v4.suggest1", "v4.suggest2", "v4.suggest3", "v4.suggest4"];
@@ -31,7 +32,7 @@ export function Hero() {
       {/* by night: the cosmos */}
       <div aria-hidden="true"
            className="hero-cosmos pointer-events-none absolute inset-x-0 top-0 hidden h-[48vh] dark:block lg:inset-y-0 lg:left-auto lg:right-0 lg:h-auto lg:w-[62%]">
-        {dark && <LoopVideo src="/cosmos/hero.mp4" poster="/cosmos/hero-poster.webp" fit="object-[50%_42%]" />}
+        {dark && <NightOrrery />}
       </div>
       {/* by day: the wheel at sunrise, the navagraha on their orbits */}
       {dark === false && (

@@ -358,6 +358,35 @@ html.dark .ganga-scene {
   }
 }
 
+/* The night orrery: the whole sky breathes in very slowly around its sun; the corona glows. */
+@keyframes orrery-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.045); }
+}
+.orrery-breathe { animation: orrery-breathe 40s ease-in-out infinite alternate; transform-origin: 53.5% 51.8%; }
+@keyframes orrery-corona {
+  0%, 100% { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+}
+.orrery-corona { animation: orrery-corona 7s ease-in-out infinite; }
+/* Saturn's ring, split so its far half passes behind the planet and its near half in front */
+.orrery-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240%;
+  height: 72%;
+  border-radius: 50%;
+  border: 2px solid rgb(226 204 160 / 0.8);
+  box-shadow: 0 0 0 2px rgb(150 118 74 / 0.3), inset 0 0 0 2px rgb(255 236 200 / 0.25);
+  transform: translate(-50%, -50%) rotate(-14deg);
+}
+.orrery-ring-back { clip-path: inset(0 0 50% 0); }
+.orrery-ring-front { clip-path: inset(50% 0 0 0); }
+@media (prefers-reduced-motion: reduce) {
+  .orrery-breathe, .orrery-corona { animation: none; }
+}
+
 /* The home page's zodiac wheel turning with the sky: rim one way, nakshatras the other. */
 @keyframes zw-turn { to { transform: rotate(360deg); } }
 .zw-turn { animation: zw-turn 480s linear infinite; transform-box: fill-box; transform-origin: center; }
