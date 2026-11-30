@@ -11,6 +11,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { getMe, loginWithGoogle, logout, type User } from "./api";
+import { track } from "./track";
 import { setProfileSyncEnabled, syncOnSignIn } from "./profileSync";
 
 export const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
@@ -100,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setError(null);
       try {
         const u = await loginWithGoogle(credential);
+        track("signed_in");
         setProfileSyncEnabled(true);
         await syncOnSignIn();
         setUser(u);

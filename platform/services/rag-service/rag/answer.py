@@ -14,7 +14,9 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 import unicodedata
+from typing import Iterator
 
 from rag.hide_names import drop_naming_sentences
 from dataclasses import dataclass
@@ -33,6 +35,11 @@ ANSWER_TEMPERATURE = 0.2
 # gpt-oss is a reasoning model: hidden reasoning tokens count against max_tokens,
 # so multi-procedure answers need far more than the wrapper's default of 1024.
 ANSWER_MAX_TOKENS = 4096
+# How hard the model thinks before it writes. On the remedies page "low" answers in about
+# 12 s instead of 40 and still copies every switch word and method exactly. The chat keeps the
+# model's default: at "low" it filled in sadhana steps the source never gave.
+REMEDY_REASONING_EFFORT = os.getenv("REMEDY_REASONING_EFFORT", "low")
+CHAT_REASONING_EFFORT = os.getenv("CHAT_REASONING_EFFORT") or None
 
 ASK_MARKER = "[[ASK]]"
 
@@ -525,12 +532,47 @@ def _clean(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _complete(prompt: str, temperature: float) -> str:
-    text = _llm().complete(prompt, temperature=temperature, max_tokens=ANSWER_MAX_TOKENS).text.strip()
+def _complete(prompt: str, temperature: float, effort: str | None = CHAT_REASONING_EFFORT) -> str:
+    llm = _llm()
+    text = llm.complete(prompt, temperature=temperature, max_tokens=ANSWER_MAX_TOKENS, reasoning_effort=effort).text.strip()
     if not text:  # reasoning used up the budget — try once more with room to spare
         logger.warning("empty completion, retrying with a larger token budget")
-        text = _llm().complete(prompt, temperature=temperature, max_tokens=ANSWER_MAX_TOKENS * 2).text.strip()
+        text = llm.complete(prompt, temperature=temperature, max_tokens=ANSWER_MAX_TOKENS * 2, reasoning_effort=effort).text.strip()
     return _clean(text)
+
+
+# ── Streaming ───────────────────────────────────────────────────────────────
+
+STREAM_EVERY = 0.15  # seconds between snapshots sent to the reader
+_SENTENCE_END = re.compile(r"[.!?।]\s|\n")
+
+
+def _settled(draft: str) -> str:
+    """The part of a draft whose sentences are complete. Only these are shown while the model
+    writes, so a name or a mantra is checked whole, never glimpsed half-written."""
+    cut = max((m.end() for m in _SENTENCE_END.finditer(draft)), default=0)
+    return draft[:cut]
+
+
+def _stream(prompt: str, temperature: float, visible, effort: str | None = CHAT_REASONING_EFFORT) -> Iterator[tuple[str, str]]:
+    """Yield ("text", what the reader may see so far) while the model writes, then
+    ("draft", the whole cleaned answer). `visible` hides lines that fail a check."""
+    draft = ""
+    shown = ""
+    last = 0.0
+    for chunk in _llm().stream_complete(prompt, temperature=temperature, max_tokens=ANSWER_MAX_TOKENS, reasoning_effort=effort):
+        if chunk.text.startswith("[Streaming error"):
+            logger.warning("stream failed, answering without streaming: %s", chunk.text)
+            draft = ""
+            break
+        draft = chunk.text
+        now = time.monotonic()
+        if now - last >= STREAM_EVERY:
+            text = visible(_clean(_settled(draft)))
+            if text != shown:
+                shown, last = text, now
+                yield "text", text
+    yield "draft", _clean(draft) if draft.strip() else _complete(prompt, temperature, effort)
 
 
 def answer_language(question: str) -> str:
@@ -564,17 +606,103 @@ def _names_a_topic(text: str) -> bool:
     return any(_word_hit(q, sks) for _, _, sks in _book_index() for q in query_sks)
 
 
-def answer_question(
-    question: str,
-    history: str = "",
-    top_k: int = 12,
-    pending_request: str | None = None,
-    previous_questions: list[str] | None = None,
-) -> tuple[str, list[Source], bool]:
-    """Returns (answer, sources, asked). `asked` is True when the reply is a clarifying question.
+# ── Remedy answers (the switch-words page) ─────────────────────────────────────
 
-    `previous_questions` are the session's earlier user messages, oldest first.
+REMEDY_PROMPT = """You are Sadhak, a caring spiritual companion. The user has come to the remedies page and described what they are going through. From the REMEDY SOURCES below, choose what suits their situation and give it to them.
+
+WHAT YOU MAY OFFER (only what the sources contain):
+- Switch words: short words or combinations chanted, written or thought for a purpose. Copy each one exactly as in ONE source, in CAPITALS inside quotes, e.g. "TOGETHER CHANGE ADJUST". Never combine, add to or alter a combination.
+- Bach flower remedies: name them exactly as the source does. Flower names may also be used as switch words when the source uses them that way.
+- Sacred sound combinations, Reiki or chakra practices, affirmations, visualisation or prayer, when a source gives them for this kind of situation.
+
+HOW TO ANSWER:
+1. Begin with one or two warm sentences that show you understood what they are going through.
+2. Then give one to three remedies that fit best, each under a short heading on its own line. For each: the exact switch words or remedy, one sentence on why it suits them, and how to use it.
+3. For the method, quote the source's own instruction sentence word for word in English (in a Hindi answer, give that sentence and then its Hindi meaning). Add no method, count, timing or step that the source does not state. If the source gives no method for switch words, say they are chanted whenever the need is felt. For Bach flowers, give how to take them only if the source says so; otherwise suggest a qualified practitioner.
+4. End with one short line of encouragement.
+
+RULES:
+- Never name the person who taught or wrote a source, and never mention any teacher, author, website, group or workshop. Never use the words "source", "article", "post" or "lists" about where a remedy comes from, in any language ("स्रोत", "लेख" included): present every remedy directly, in your own voice.
+- For illness or physical problems, offer remedies only as support alongside proper medical care, and say so. Never suggest avoiding, stopping or replacing a doctor's treatment or medicine.
+- Never give a remedy to influence or control another person's mind or choices. For love or relationships, offer remedies for the user's own peace, confidence and harmony.
+- Never promise results. If no source fits their situation, say so gently and suggest they share more, or ask Sadhak in the chat.
+- Plain text only: no markdown symbols such as ** or #. Headings on their own line; numbered steps if needed.
+- Reply in the same language as the user's message.
+
+CONVERSATION SO FAR:
+{history}
+
+REMEDY SOURCES:
+{sources}
+
+USER: {question}
+
+Write the whole answer in {language}.
+Your answer:"""
+
+REMEDY_SOURCES = 4
+REMEDY_PAGE_MIN_SCORE = 0.38  # the user came for a remedy, so cast a little wider than in chat
+
+
+def _remedy_prompt(question: str, history: str) -> tuple[list[Source], str]:
+    from rag.switchwords import best_posts
+
+    sources = [
+        Source(p["title"], _window(p["text"], p["chunk"]), True, p["book"], None, p["topic"], p["url"], p["chunk"][:300], True)
+        for p in best_posts(question, k=REMEDY_SOURCES, min_score=REMEDY_PAGE_MIN_SCORE)
+    ]
+    prompt = REMEDY_PROMPT.format(
+        history=history or "(none)",
+        sources=_format_sources(sources),
+        question=question,
+        language=answer_language(question),
+    )
+    return sources, prompt
+
+
+def _verify_remedy(answer: str, prompt: str, sources: list[Source]) -> str:
+    """A draft that invents a switch word is rewritten once; any line still unverifiable is dropped."""
+    bad = unverified_switch_words(answer, sources)
+    if bad:
+        logger.warning("remedy answer contained unverified switch words, retrying: %s", bad)
+        answer = _complete(prompt + RETRY_SWITCH_NOTE.format(bad="\n".join(f"- {b}" for b in bad)), 0.0, REMEDY_REASONING_EFFORT)
+        bad = unverified_switch_words(answer, sources)
+        if bad:
+            logger.warning("removing switch-word lines with no source match: %s", bad)
+            answer = _drop_lines_containing(answer, bad)
+    return answer.strip()
+
+
+def answer_remedy(question: str, history: str = "") -> tuple[str, list[Source]]:
+    """The switch-words page: what the user is going through, answered from the remedy library only.
+
+    Every switch word in the answer is checked against the sources.
     """
+    sources, prompt = _remedy_prompt(question, history)
+    return _verify_remedy(_complete(prompt, ANSWER_TEMPERATURE, REMEDY_REASONING_EFFORT), prompt, sources), sources
+
+
+def stream_remedy(question: str, history: str = "") -> Iterator[tuple[str, object]]:
+    """answer_remedy as it is written: ("status", stage) and ("text", shown so far) events, then
+    ("final", (answer, sources)). Lines with a switch word not found in the sources are never shown."""
+    yield "status", "searching"
+    sources, prompt = _remedy_prompt(question, history)
+    yield "status", "writing"
+    visible = lambda text: _drop_lines_containing(text, unverified_switch_words(text, sources))  # noqa: E731
+    draft = ""
+    for kind, text in _stream(prompt, ANSWER_TEMPERATURE, visible, REMEDY_REASONING_EFFORT):
+        if kind == "text":
+            yield "text", text
+        else:
+            draft = text
+    if unverified_switch_words(draft, sources):
+        yield "status", "checking"
+    yield "final", (_verify_remedy(draft, prompt, sources), sources)
+
+
+def _question_prompt(
+    question: str, history: str, top_k: int, pending_request: str | None, previous_questions: list[str] | None
+) -> tuple[list[Source], str]:
     # A reply like "for my wife, I'm a beginner" only makes sense together with the original request;
     # likewise a follow-up that names no topic of its own ("how many days?") continues the most
     # recent earlier question that did name one.
@@ -591,8 +719,57 @@ def answer_question(
         question=question,
         language=answer_language(question),
     )
+    return sources, prompt
 
-    answer = _complete(prompt, ANSWER_TEMPERATURE)
+
+def answer_question(
+    question: str,
+    history: str = "",
+    top_k: int = 12,
+    pending_request: str | None = None,
+    previous_questions: list[str] | None = None,
+) -> tuple[str, list[Source], bool]:
+    """Returns (answer, sources, asked). `asked` is True when the reply is a clarifying question.
+
+    `previous_questions` are the session's earlier user messages, oldest first.
+    """
+    sources, prompt = _question_prompt(question, history, top_k, pending_request, previous_questions)
+    return _verify_answer(_complete(prompt, ANSWER_TEMPERATURE), prompt, sources, pending_request)
+
+
+def stream_question(
+    question: str,
+    history: str = "",
+    top_k: int = 12,
+    pending_request: str | None = None,
+    previous_questions: list[str] | None = None,
+) -> Iterator[tuple[str, object]]:
+    """answer_question as it is written: ("status", stage) and ("text", shown so far) events, then
+    ("final", (answer, sources, asked)). Lines with an unverified mantra or switch word are never shown."""
+    yield "status", "searching"
+    sources, prompt = _question_prompt(question, history, top_k, pending_request, previous_questions)
+    yield "status", "writing"
+
+    def visible(text: str) -> str:
+        text = text.replace(ASK_MARKER, "").strip()
+        text = _drop_lines_with(text, unverified_mantras(text, sources))
+        return _drop_lines_containing(text, unverified_switch_words(text, sources))
+
+    draft = ""
+    for kind, text in _stream(prompt, ANSWER_TEMPERATURE, visible):
+        if kind == "text":
+            yield "text", text
+        else:
+            draft = text
+    asking = ASK_MARKER in draft or _looks_like_questions(draft)
+    if not (asking and not pending_request) and (unverified_mantras(draft, sources) or unverified_switch_words(draft, sources)):
+        yield "status", "checking"
+    yield "final", _verify_answer(draft, prompt, sources, pending_request)
+
+
+def _verify_answer(answer: str, prompt: str, sources: list[Source], pending_request: str | None) -> tuple[str, list[Source], bool]:
+    """Clarifying questions pass through; otherwise every mantra and switch word is checked against
+    the sources, with one stricter rewrite, an exact-copy repair, and unverifiable lines dropped."""
     if ASK_MARKER in answer or _looks_like_questions(answer):
         answer = answer.replace(ASK_MARKER, "").strip()
         # Ask at most once per request: after the user has answered, never loop back to questions.

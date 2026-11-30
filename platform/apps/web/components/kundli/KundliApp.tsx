@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { MessageCircle, Pencil } from "lucide-react";
+import { FileText, MessageCircle, Pencil } from "lucide-react";
 import { getBirthChart, getPanchang, type BirthChart, type BirthDetails, type Panchang } from "@/lib/api";
 import { useLanguage, type Lang } from "@/lib/i18n";
+import { track } from "@/lib/track";
 import { loadBirth as loadSaved, saveBirth as save } from "@/lib/birth";
 import { BirthForm } from "./BirthForm";
 import { NorthIndianChart } from "./NorthIndianChart";
@@ -63,11 +64,14 @@ export function KundliApp() {
     setError("");
     try {
       const [c, p] = await Promise.all([getBirthChart(d), getPanchang(d.place)]);
+      track("kundli_made");
       setChart(c);
       setPanchang(p);
       setDetails(d);
       save(d);
       setEditing(false);
+      // came here from the report page to add details: go straight back and make the PDF
+      if (new URLSearchParams(window.location.search).get("next") === "report") window.location.assign("/report?auto=1");
     } catch {
       setError(t("kundli.error"));
     } finally {
@@ -114,9 +118,14 @@ export function KundliApp() {
             {details && formatDate(details.date, lang)}
             {details && !details.timeUnknown && ` · ${details.time}`} · {details?.place.name}
           </p>
-          <button onClick={() => setEditing(true)} className="btn-ghost inline-flex items-center gap-2 px-4 py-2 text-sm">
-            <Pencil size={14} aria-hidden="true" /> {t("kundli.edit")}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/report" className="btn-gold inline-flex items-center gap-2 px-4 py-2 text-sm">
+              <FileText size={14} aria-hidden="true" /> {t("rep.download")}
+            </Link>
+            <button onClick={() => setEditing(true)} className="btn-ghost inline-flex items-center gap-2 px-4 py-2 text-sm">
+              <Pencil size={14} aria-hidden="true" /> {t("kundli.edit")}
+            </button>
+          </div>
         </div>
       )}
 

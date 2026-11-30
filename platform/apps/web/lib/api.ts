@@ -121,54 +121,59 @@ export async function sendQuery(
   return res.json();
 }
 
-export function createStreamingQuery(
-  question: string,
-  topK = 5,
-  sessionId?: string
-): EventSource | null {
-  if (typeof window === "undefined") return null;
-  const body = JSON.stringify({ question, top_k: topK, stream: true, session_id: sessionId });
+/** What an answer stream sends while Sadhak writes. `text` is everything that may be shown so far. */
+export type AnswerEvent =
+  | { type: "status"; stage: "searching" | "writing" | "checking" }
+  | { type: "text"; text: string }
+  | { type: "answer"; answer: string; sources: SourceNode[]; session_id: string }
+  | { type: "suggested"; questions: string[] }
+  | { type: "done"; answer: string; crisis: boolean }
+  | { type: "error" };
 
-  const url = `${API_BASE}/query`;
-  return null; // SSE is handled via fetch + ReadableStream below
-}
-
-export async function* streamQuery(
-  question: string,
-  topK = 12,
-  sessionId?: string
-): AsyncGenerator<string> {
-  const res = await fetch(`${API_BASE}/query`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, top_k: topK, stream: true, session_id: sessionId }),
-  });
-
-  if (!res.ok || !res.body) throw new Error("Stream failed");
-
+async function readEvents(res: Response, onEvent: (e: AnswerEvent) => void): Promise<void> {
+  if (!res.body) throw new Error("Stream failed");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-
-  while (true) {
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    // Keep the last (possibly incomplete) line in the buffer.
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      // Do NOT trim: tokens carry significant leading/trailing whitespace.
-      const raw = line.slice(6);
-      if (raw === "[DONE]" || raw.startsWith("[SESSION:") || raw.startsWith("[ERROR]")) {
-        if (raw.startsWith("[ERROR]")) throw new Error(raw);
-        continue;
-      }
-      // Content tokens are JSON-encoded by the backend to preserve whitespace.
-      yield JSON.parse(raw) as string;
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      if (!part.startsWith("data: ")) continue;
+      const e = JSON.parse(part.slice(6)) as AnswerEvent;
+      if (e.type === "error") throw new Error("Stream failed");
+      onEvent(e);
     }
   }
+}
+
+async function postStream(path: string, body: unknown, onEvent: (e: AnswerEvent) => void): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 429) {
+    let detail: string | undefined;
+    try { detail = (await res.json())?.detail; } catch { /* plain text */ }
+    throw new RateLimitError(detail ?? "Too many questions. Please wait before asking again.");
+  }
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  await readEvents(res, onEvent);
+}
+
+/** A chat answer, written as the reader watches. */
+export function streamChat(question: string, sessionId: string | undefined, onEvent: (e: AnswerEvent) => void, topK = 12) {
+  return postStream("/query", { question, top_k: topK, stream: true, session_id: sessionId }, onEvent);
+}
+
+/** A remedies-page answer, written as the reader watches. */
+export function streamRemedy(question: string, history: string, onEvent: (e: AnswerEvent) => void) {
+  return postStream("/switchwords/ask/stream", { question, history }, onEvent);
 }
 
 // ── Knowledge Base ─────────────────────────────────────────────────────────
@@ -526,6 +531,18 @@ export async function findSwitchWords(q: string, limit = 8): Promise<SwitchWordR
   return res.json();
 }
 
+/** Sadhak's remedy for what the user is going through, from the remedy library only. Throws "limit" on 429. */
+export async function askRemedy(question: string, history = ""): Promise<{ answer: string; crisis: boolean }> {
+  const res = await fetch(`${API_BASE}/switchwords/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, history }),
+  });
+  if (res.status === 429) throw new Error("limit");
+  if (!res.ok) throw new Error("failed");
+  return res.json();
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Accounts (optional Google sign-in). The session is an httpOnly cookie set by
 // the API, so these calls — and sendQuery — must send credentials.
@@ -569,6 +586,32 @@ export interface ConversationDetail {
 }
 
 const withCreds: RequestInit = { credentials: "include" };
+
+export interface FeedbackIn {
+  kind: "answer" | "remedy" | "site";
+  rating?: "up" | "down";
+  message?: string;
+  page?: string;
+  question?: string;
+  answer?: string;
+  lang?: string;
+  visitor?: string;
+}
+
+/** A thumbs up or down on an answer, or a note about the site. */
+export async function sendFeedback(fb: FeedbackIn): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/feedback`, {
+      ...withCreds,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fb),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 export async function loginWithGoogle(credential: string): Promise<User> {
   const res = await fetch(`${API_BASE}/auth/google`, {
@@ -623,3 +666,109 @@ export async function deleteConversation(id: string): Promise<boolean> {
   const res = await fetch(`${API_BASE}/me/conversations/${encodeURIComponent(id)}`, { ...withCreds, method: "DELETE" });
   return res.ok;
 }
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Ganga: diyas floated between sadhaks (signed in only)
+// ──────────────────────────────────────────────────────────────────────────────
+
+export type DiyaKind = "seeking" | "sharing" | "gratitude" | "prayer" | "partner";
+
+export interface GangaProfile {
+  name: string;
+  languages: ("en" | "hi")[];
+  practices: string[];
+  by_kundli: boolean;
+  tz: string;
+}
+
+export interface MaitriReason {
+  code: "shared_practice" | "moon_friends" | "tara_good" | "same_gana" | "moolank_friends" | "loshu_complement";
+  items?: string[];
+  a?: string | number;
+  b?: string | number;
+  gana?: string;
+}
+
+export interface CaughtDiya {
+  id: string;
+  kind: DiyaKind;
+  text: string;
+  lang: "en" | "hi";
+  from: string;
+  created_at: string;
+  action: "blessed" | "passed" | "replied" | "reported" | null;
+  thread: string | null;
+  maitri: { score: number; reasons: MaitriReason[]; by_kundli: boolean };
+}
+
+export interface MyDiya {
+  id: string;
+  kind: DiyaKind;
+  text: string;
+  status: "floating" | "settled" | "removed";
+  created_at: string;
+  blessings: number;
+  replies: number;
+  sadhak_blessed: boolean;
+}
+
+export interface GangaThreadSummary {
+  id: string;
+  with: string;
+  diya_text: string;
+  updated_at: string;
+  last: string;
+  unread: boolean;
+  closed: boolean;
+}
+
+export interface GangaThread {
+  id: string;
+  with: string;
+  diya_text: string;
+  closed: boolean;
+  letters: { id: string; mine: boolean; text: string; created_at: string }[];
+}
+
+/** A request the river refused, with the reason code the page explains (contact, crisis, float_limit …). */
+export class GangaError extends Error {
+  constructor(public code: string, public status: number) {
+    super(code);
+  }
+}
+
+async function ganga<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_BASE}/ganga${path}`, {
+    ...withCreds,
+    ...init,
+    headers: init.body ? { "Content-Type": "application/json" } : undefined,
+  });
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new GangaError(typeof detail === "object" && detail?.code ? detail.code : String(res.status), res.status);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+const post = (body?: unknown): RequestInit => ({ method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const gangaApi = {
+  me: () => ganga<{ profile: GangaProfile | null; unread?: number }>("/me"),
+  join: (body: {
+    name: string; languages: ("en" | "hi")[]; practices: string[]; adult: boolean; accept_rules: boolean; tz: string;
+    birth?: { date: string; time: string; latitude: number; longitude: number; tz: string } | null;
+  }) => ganga<{ profile: GangaProfile }>("/me", { method: "PUT", body: JSON.stringify(body) }),
+  leave: () => ganga<void>("/me", { method: "DELETE" }),
+  float: (kind: DiyaKind, text: string) => ganga<MyDiya>("/diyas", post({ kind, text })),
+  mine: () => ganga<MyDiya[]>("/diyas/mine"),
+  catch: () => ganga<{ diyas: CaughtDiya[]; share: number; left: number }>("/catch"),
+  bless: (id: string) => ganga<{ ok: boolean }>(`/catches/${id}/bless`, post()),
+  pass: (id: string) => ganga<{ ok: boolean }>(`/catches/${id}/pass`, post()),
+  reply: (id: string, text: string) => ganga<{ thread: string }>(`/catches/${id}/reply`, post({ text })),
+  reportDiya: (id: string, reason = "other") => ganga<{ ok: boolean }>(`/catches/${id}/report`, post({ reason })),
+  threads: () => ganga<GangaThreadSummary[]>("/threads"),
+  thread: (id: string) => ganga<GangaThread>(`/threads/${id}`),
+  send: (id: string, text: string) => ganga<{ ok: boolean }>(`/threads/${id}/letters`, post({ text })),
+  block: (id: string) => ganga<{ ok: boolean }>(`/threads/${id}/block`, post()),
+  reportThread: (id: string, reason = "other") => ganga<{ ok: boolean }>(`/threads/${id}/report`, post({ reason })),
+};

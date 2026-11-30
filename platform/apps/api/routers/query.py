@@ -21,6 +21,7 @@ from packages.shared.schemas import (
     FilteredQueryRequest,
     SourceNode,
 )
+from apps.api import sse
 from apps.api.auth import get_current_user_optional
 from apps.api.deps import get_redis_optional, get_db
 from apps.api.middleware import query_rate_limiter
@@ -225,7 +226,7 @@ def _generate_follow_ups(question: str, answer: str) -> list[str]:
             "Generate exactly 3 short, curiosity-sparking follow-up questions a spiritual seeker might ask next. "
             "Reply ONLY as a JSON array of 3 strings, no explanation. Example: [\"Q1?\", \"Q2?\", \"Q3?\"]"
         )
-        result = llm.complete(prompt)
+        result = llm.complete(prompt, reasoning_effort="low")  # three short questions need little thought
         text = result.text.strip()
         # extract JSON array from response
         start = text.find("[")
@@ -335,33 +336,48 @@ def _handle_filtered(req: FilteredQueryRequest, session_id: str, user: dict | No
 
 
 def _handle_streaming(req: QueryRequest, session_id: str, user: dict | None = None) -> StreamingResponse:
+    """The same answer as _handle_sync, as server-sent events: `status`, `text` (all that may be
+    shown so far), `answer` (final, verified, with sources), then `suggested` follow-ups."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "services" / "rag-service"))
 
-    from rag.query_engine import get_streaming_query_engine
+    from rag.answer import stream_question
 
     turns = _load_turns(session_id, user)
-    history = _history_text(turns)
+    pending = _pending_from(turns)
 
-    def token_generator():
-        accumulated = ""
-        try:
-            engine = get_streaming_query_engine(similarity_top_k=req.top_k)
-            question = f"{history}\n\nUser: {req.question}" if history else req.question
-            streaming_response = engine.query(question)
-            for token in streaming_response.response_gen:
-                accumulated += token
-                yield f"data: {json.dumps(token)}\n\n"
-            yield f"data: [SESSION:{session_id}]\n\n"
-            yield "data: [DONE]\n\n"
-            _save_session_turn(session_id, req.question, accumulated, user=user, turns=turns)
-            _log_query(req.question, session_id)
-        except Exception as exc:
-            yield f"data: [ERROR] {str(exc)}\n\n"
+    def events():
+        result = None
+        for kind, value in stream_question(
+            req.question,
+            history=_history_text(turns),
+            top_k=req.top_k,
+            pending_request=pending,
+            previous_questions=[t["q"] for t in turns],
+        ):
+            if kind == "final":
+                result = value
+            elif kind == "status":
+                yield {"type": "status", "stage": value}
+            else:
+                yield {"type": "text", "text": value}
 
-    return StreamingResponse(
-        token_generator(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+        answer, sources, asked = result
+        source_nodes = _answer_sources_to_schema(sources)
+        yield {
+            "type": "answer",
+            "answer": answer,
+            "sources": [s.model_dump() for s in source_nodes],
+            "session_id": session_id,
+        }
+        suggested = [] if asked else _generate_follow_ups(req.question, answer)
+        yield {"type": "suggested", "questions": suggested}
+        _save_session_turn(
+            session_id, req.question, answer,
+            user=user, turns=turns, clarify=asked, request=pending or req.question,
+            sources=source_nodes, suggested=suggested,
+        )
+        _log_query(req.question, session_id)
+
+    return sse.stream(events())

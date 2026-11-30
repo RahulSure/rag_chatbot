@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { useT, type Key } from "@/lib/i18n";
+import { openFeedback } from "@/components/feedback/SiteFeedback";
 
 const EXPLORE: { href: string; label: Key }[] = [
   { href: "/chat", label: "nav.chat" },
@@ -99,6 +100,11 @@ export function Footer() {
       <div className="border-t border-line">
         <div className="mx-auto max-w-6xl space-y-3 px-4 py-6 text-xs leading-relaxed text-cosmic-500">
           <p>{t("v4.footerDisclaimer")}</p>
+          <p className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            <Link href="/privacy" className="text-cosmic-300 hover:text-gold">{t("legal.privacy")}</Link>
+            <Link href="/terms" className="text-cosmic-300 hover:text-gold">{t("legal.terms")}</Link>
+            <button type="button" onClick={openFeedback} className="text-cosmic-300 hover:text-gold">{t("fb.tab")}</button>
+          </p>
           <p>© {new Date().getFullYear()} Sadhak.ai · {t("footer.rights")}</p>
           <p>
             {t("v4.pictures")}:{" "}

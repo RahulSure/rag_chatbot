@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react";
 import {
   Upload, Database, FileText, TrendingUp, CheckCircle,
-  XCircle, Loader2, RefreshCw, Trash2, Eye
+  XCircle, Loader2, RefreshCw, Trash2, Eye, MessageSquareHeart
 } from "lucide-react";
+import { TrialPanel } from "@/components/admin/TrialPanel";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -41,7 +42,7 @@ export default function AdminPage() {
   const [trending, setTrending] = useState<{ query: string; count: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "articles" | "upload" | "trending">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "articles" | "upload" | "trending" | "trial">("trial");
 
   // Upload form
   const [bookName, setBookName] = useState("");
@@ -194,6 +195,7 @@ export default function AdminPage() {
             { id: "articles", label: "Articles", icon: FileText },
             { id: "upload", label: "Upload Book", icon: Upload },
             { id: "trending", label: "Analytics", icon: TrendingUp },
+            { id: "trial", label: "Trial", icon: MessageSquareHeart },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -333,6 +335,8 @@ export default function AdminPage() {
             </div>
           </div>
         )}
+
+        {activeTab === "trial" && <TrialPanel secret={secret} />}
 
         {/* Trending Tab */}
         {activeTab === "trending" && (
