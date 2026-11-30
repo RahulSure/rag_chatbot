@@ -11,14 +11,20 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, Copy, HeartPulse, Loader2, RotateCcw, Send, ShieldCheck, Sparkles } from "lucide-react";
-import { askRemedy } from "@/lib/api";
+import { RateLimitError, streamRemedy } from "@/lib/api";
 import { useLanguage, type Key } from "@/lib/i18n";
+import { track } from "@/lib/track";
+import { AnswerFeedback } from "@/components/feedback/AnswerFeedback";
 
 const NEEDS = ["confidence", "money", "job", "marriage", "family", "study", "fear", "sleep", "health"] as const;
-const WAITS: Key[] = ["sw2.wait1", "sw2.wait2", "sw2.wait3"];
+const STAGES: Record<"searching" | "writing" | "checking", Key> = {
+  searching: "sw2.wait2",
+  writing: "sw2.wait1",
+  checking: "sw2.wait3",
+};
 const OFFERS = [1, 2, 3, 4, 5] as const;
 
-interface Turn { who: "you" | "sadhak"; text: string }
+interface Turn { who: "you" | "sadhak"; text: string; question?: string }
 
 // A switch word or combination as Sadhak writes it: capitals inside quotes.
 const SWITCH = /(["“‘]\s*[A-Z][A-Z0-9 ,\-–]*[A-Z0-9]\s*["”’])/g;
@@ -70,17 +76,10 @@ export function SwitchWordsApp() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [wait, setWait] = useState(0);
+  const [stage, setStage] = useState<keyof typeof STAGES>("searching");
+  const [live, setLive] = useState<string | null>(null); // the answer so far, as Sadhak writes it
   const [error, setError] = useState<Key | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-
-  // While Sadhak reads, say what it is doing.
-  useEffect(() => {
-    if (!busy) return;
-    setWait(0);
-    const timer = setInterval(() => setWait((w) => Math.min(w + 1, WAITS.length - 1)), 9000);
-    return () => clearInterval(timer);
-  }, [busy]);
 
   useEffect(() => {
     if (turns.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -94,14 +93,25 @@ export function SwitchWordsApp() {
     setDraft("");
     setError(null);
     setBusy(true);
+    setLive(null);
+    setStage("searching");
+    track("remedy_asked");
+    let answer: string | null = null;
     try {
-      const { answer } = await askRemedy(q, history);
-      setTurns((cur) => [...cur, { who: "sadhak", text: answer }]);
+      await streamRemedy(q, history, (e) => {
+        if (e.type === "status") setStage(e.stage);
+        else if (e.type === "text") setLive(e.text);
+        else if (e.type === "done") answer = e.answer;
+      });
+      if (answer === null) throw new Error("cut off");
+      const text: string = answer;
+      setTurns((cur) => [...cur, { who: "sadhak", text, question: q }]);
     } catch (e) {
-      setError(e instanceof Error && e.message === "limit" ? "sw2.limit" : "sw2.error");
+      setError(e instanceof RateLimitError ? "sw2.limit" : "sw2.error");
       setTurns((cur) => cur.slice(0, -1));
       setDraft(q);
     } finally {
+      setLive(null);
       setBusy(false);
     }
   };
@@ -123,14 +133,23 @@ export function SwitchWordsApp() {
                   <article className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
                     <p className="label-caps mb-3 flex items-center gap-2 text-[0.68rem]"><Sparkles size={13} aria-hidden="true" /> {t("sw2.sadhak")}</p>
                     <Answer text={turn.text} />
+                    <div className="mt-5 border-t border-line pt-4">
+                      <AnswerFeedback kind="remedy" question={turn.question ?? ""} answer={turn.text} />
+                    </div>
                   </article>
                 )}
               </li>
             ))}
             {busy && (
-              <li className="rounded-2xl border border-line bg-surface p-5" role="status">
-                <p className="flex items-center gap-2.5 text-foreground"><Loader2 size={16} className="animate-spin text-gold" aria-hidden="true" /> {t(WAITS[wait])}</p>
-                <p className="mt-1.5 text-sm text-cosmic-500">{t("sw2.waitNote")}</p>
+              <li className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+                <p className="label-caps mb-3 flex items-center gap-2 text-[0.68rem]"><Sparkles size={13} aria-hidden="true" /> {t("sw2.sadhak")}</p>
+                {live && <Answer text={live} />}
+                {(!live || stage === "checking") && (
+                  <div role="status" className={live ? "mt-4" : undefined}>
+                    <p className="flex items-center gap-2.5 text-foreground"><Loader2 size={16} className="animate-spin text-gold" aria-hidden="true" /> {t(STAGES[stage])}</p>
+                    {!live && <p className="mt-1.5 text-sm text-cosmic-500">{t("sw2.waitNote")}</p>}
+                  </div>
+                )}
               </li>
             )}
           </ol>
@@ -160,6 +179,9 @@ export function SwitchWordsApp() {
             </>)}
           </div>
         </form>
+        <p className="mt-3 px-1 text-xs leading-relaxed text-cosmic-500">
+          {t("legal.answerNote")} <Link href="/terms" className="underline underline-offset-2 hover:text-gold">{t("legal.terms")}</Link>
+        </p>
 
         {!started && (
           <div className="mt-6">

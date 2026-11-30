@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -9,8 +10,14 @@ import { useT, type Key } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { deleteConversation, getConversation, listConversations, type ConversationSummary } from "@/lib/api";
 import { SourceList } from "./SourceList";
+import { AnswerFeedback } from "./feedback/AnswerFeedback";
 
 const STARTERS: Key[] = ["v4.suggest1", "v4.suggest2", "v4.suggest3", "v4.suggest4"];
+const STAGES: Record<NonNullable<ChatMessage["stage"]>, Key> = {
+  searching: "stream.searching",
+  writing: "stream.writing",
+  checking: "stream.checking",
+};
 
 export function ChatInterface({ initialQuestion }: { initialQuestion?: string }) {
   const t = useT();
@@ -97,7 +104,7 @@ export function ChatInterface({ initialQuestion }: { initialQuestion?: string })
   // Scroll inside the chat box only — never the page itself (scrollIntoView would also
   // scroll the window, jumping past the header) — and only when something new is out of view:
   //  - A question was just sent: if it's below the visible area, reveal it.
-  //  - An answer arrived: if it runs past the bottom, scroll just enough to show more of it,
+  //  - An answer is arriving: if it runs past the bottom, scroll just enough to show more of it,
   //    but never past putting its question at the top, so it still reads from the first line.
   //  If everything new is already visible, nothing moves. Never scrolls up.
   useEffect(() => {
@@ -109,7 +116,7 @@ export function ChatInterface({ initialQuestion }: { initialQuestion?: string })
       if (top > box.scrollTop + 1) box.scrollTo({ top, behavior: "smooth" });
     };
 
-    if (last.role === "assistant" && !last.isStreaming) {
+    if (last.role === "assistant" && last.content) {
       const question = [...messages].reverse().find((m) => m.role === "user");
       const qEl = question && box.querySelector<HTMLElement>(`[data-msg-id="${question.id}"]`);
       const aEl = box.querySelector<HTMLElement>(`[data-msg-id="${last.id}"]`);
@@ -273,7 +280,8 @@ export function ChatInterface({ initialQuestion }: { initialQuestion?: string })
           </button>
         </form>
         <p className="mt-2 text-center text-xs text-cosmic-500">
-          {isRateLimited ? t("chat.hintLimited") : t("chat.hint")}
+          {isRateLimited ? t("chat.hintLimited") : t("chat.hint")} {t("legal.answerNote")}{" "}
+          <Link href="/terms" className="underline underline-offset-2 hover:text-gold">{t("legal.terms")}</Link>
         </p>
       </div>
     </div>
@@ -329,9 +337,20 @@ function MessageBubble({
               isUser
                 ? "rounded-2xl rounded-br-md bg-gold/15 px-4 py-3 text-foreground"
                 : "pt-1 text-[0.95rem] text-cosmic-100"
-            } ${msg.isStreaming ? "cursor-blink" : ""}`}
+            } ${msg.isStreaming && msg.content ? "cursor-blink" : ""}`}
           >
-            <p className="whitespace-pre-wrap font-devanagari">{msg.content}</p>
+            {msg.content && <p className="whitespace-pre-wrap font-devanagari">{msg.content}</p>}
+            {msg.isStreaming && (!msg.content || msg.stage === "checking") && (
+              <p role="status" className={`flex items-center gap-2.5 text-sm text-cosmic-400 ${msg.content ? "mt-3" : ""}`}>
+                <span className="flex gap-1" aria-hidden="true">
+                  {[0, 1, 2].map((i) => (
+                    <motion.span key={i} className="h-1.5 w-1.5 rounded-full bg-gold/70"
+                                 animate={{ opacity: [0.3, 1, 0.3] }} transition={{ delay: i * 0.2, repeat: Infinity, duration: 1.2 }} />
+                  ))}
+                </span>
+                {t(STAGES[msg.stage ?? "searching"])}
+              </p>
+            )}
           </div>
         )}
 
@@ -374,6 +393,9 @@ function MessageBubble({
               {t("chat.share")}
             </button>
           </div>
+        )}
+        {!isUser && !msg.isStreaming && !msg.isRateLimit && msg.content && msg.question && (
+          <AnswerFeedback kind="answer" question={msg.question} answer={msg.content} />
         )}
 
         {/* Sources — collapsed and low-key, one entry per site or book */}

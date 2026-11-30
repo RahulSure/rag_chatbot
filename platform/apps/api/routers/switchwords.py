@@ -12,6 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
+from apps.api import sse
 from apps.api.middleware import query_rate_limiter
 from services.ganga.moderation import _CRISIS
 
@@ -32,17 +33,45 @@ class RemedyAsk(BaseModel):
     history: str = Field("", max_length=6000, description="Earlier turns on this page, so a follow-up keeps its context")
 
 
+def _crisis_reply(question: str) -> str | None:
+    if not _CRISIS.search(question):
+        return None
+    hindi = sum("ऀ" <= c <= "ॿ" for c in question) > len(question) * 0.2
+    return CRISIS_REPLY["hi" if hindi else "en"]
+
+
 @router.post("/ask", dependencies=[Depends(query_rate_limiter)])
 def ask_for_remedy(req: RemedyAsk):
     """Sadhak's answer to what the user is going through, from the remedy library only."""
     question = req.question.strip()
-    if _CRISIS.search(question):
-        hindi = sum("ऀ" <= c <= "ॿ" for c in question) > len(question) * 0.2
-        return {"answer": CRISIS_REPLY["hi" if hindi else "en"], "crisis": True}
+    if crisis := _crisis_reply(question):
+        return {"answer": crisis, "crisis": True}
     from rag.answer import answer_remedy
 
     answer, _sources = answer_remedy(question, req.history.strip())
     return {"answer": answer, "crisis": False}
+
+
+@router.post("/ask/stream", dependencies=[Depends(query_rate_limiter)])
+def ask_for_remedy_streaming(req: RemedyAsk):
+    """The same answer as server-sent events: `status`, `text` (all that may be shown so far), then `done`."""
+    question = req.question.strip()
+
+    def events():
+        if crisis := _crisis_reply(question):
+            yield {"type": "done", "answer": crisis, "crisis": True}
+            return
+        from rag.answer import stream_remedy
+
+        for kind, value in stream_remedy(question, req.history.strip()):
+            if kind == "final":
+                yield {"type": "done", "answer": value[0], "crisis": False}
+            elif kind == "status":
+                yield {"type": "status", "stage": value}
+            else:
+                yield {"type": "text", "text": value}
+
+    return sse.stream(events())
 
 
 @router.get("")

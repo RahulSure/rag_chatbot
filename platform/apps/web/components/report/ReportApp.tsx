@@ -19,6 +19,7 @@ import { useLanguage } from "@/lib/i18n";
 import { readNumbers } from "@/lib/numerology";
 import { PROFILE_SYNCED_EVENT } from "@/lib/profileSync";
 import { reportFilename, savePagesAsPdf } from "@/lib/report";
+import { track } from "@/lib/track";
 import { REPORT_DONE_KEY, birthKey } from "./ReportNudge";
 import { ReportPages } from "./ReportPages";
 
@@ -67,6 +68,7 @@ export function ReportApp() {
     try {
       await savePagesAsPdf(Array.from(root.querySelectorAll<HTMLElement>(".report-page")), reportFilename(name));
       setStatus("saved");
+      track("report_downloaded", { lang });
       try { if (user && birth) localStorage.setItem(REPORT_DONE_KEY, `${user.id}:${birthKey(birth)}`); } catch { /* fine */ }
     } catch {
       setStatus("failed");

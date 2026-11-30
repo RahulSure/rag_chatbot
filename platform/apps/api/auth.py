@@ -176,5 +176,9 @@ def ensure_indexes() -> None:
         db["ganga_diyas"].create_index([("author", 1), ("created_at", -1)])
         db["ganga_threads"].create_index([("members", 1), ("updated_at", -1)])
         db["ganga_letters"].create_index([("thread", 1), ("created_at", 1)])
+        # Trial feedback and usage.
+        db["feedback"].create_index([("ts", -1)])
+        db["events"].create_index([("ts", -1)])
+        db["events"].create_index([("visitor", 1), ("ts", -1)])
     except Exception:
         pass

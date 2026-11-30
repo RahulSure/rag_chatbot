@@ -13,6 +13,7 @@ import { AnimatePresence, motion, useMotionValue, useReducedMotion } from "frame
 import { HelpCircle, Mail, ScrollText, Volume2, VolumeX } from "lucide-react";
 import { gangaApi, type CaughtDiya, type DiyaKind, type GangaProfile } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n";
+import { track } from "@/lib/track";
 import { AboutRiver } from "../AboutRiver";
 import { Letters } from "../Letters";
 import { MyDiyas } from "../MyDiyas";
@@ -134,6 +135,7 @@ export function RiverStage({ profile, onEdit, onLeft }: { profile: GangaProfile;
     const rect = stageRef.current?.getBoundingClientRect();
     try {
       await gangaApi.float(pending.kind, pending.text);
+      track("diya_floated");
       try { navigator.vibrate?.(30); } catch { /* no haptics */ }
       setPending(null);
       setFloated((n) => n + 1);

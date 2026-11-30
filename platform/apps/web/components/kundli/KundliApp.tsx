@@ -5,6 +5,7 @@ import Link from "next/link";
 import { FileText, MessageCircle, Pencil } from "lucide-react";
 import { getBirthChart, getPanchang, type BirthChart, type BirthDetails, type Panchang } from "@/lib/api";
 import { useLanguage, type Lang } from "@/lib/i18n";
+import { track } from "@/lib/track";
 import { loadBirth as loadSaved, saveBirth as save } from "@/lib/birth";
 import { BirthForm } from "./BirthForm";
 import { NorthIndianChart } from "./NorthIndianChart";
@@ -63,6 +64,7 @@ export function KundliApp() {
     setError("");
     try {
       const [c, p] = await Promise.all([getBirthChart(d), getPanchang(d.place)]);
+      track("kundli_made");
       setChart(c);
       setPanchang(p);
       setDetails(d);

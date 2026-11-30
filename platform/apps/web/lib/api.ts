@@ -121,54 +121,59 @@ export async function sendQuery(
   return res.json();
 }
 
-export function createStreamingQuery(
-  question: string,
-  topK = 5,
-  sessionId?: string
-): EventSource | null {
-  if (typeof window === "undefined") return null;
-  const body = JSON.stringify({ question, top_k: topK, stream: true, session_id: sessionId });
+/** What an answer stream sends while Sadhak writes. `text` is everything that may be shown so far. */
+export type AnswerEvent =
+  | { type: "status"; stage: "searching" | "writing" | "checking" }
+  | { type: "text"; text: string }
+  | { type: "answer"; answer: string; sources: SourceNode[]; session_id: string }
+  | { type: "suggested"; questions: string[] }
+  | { type: "done"; answer: string; crisis: boolean }
+  | { type: "error" };
 
-  const url = `${API_BASE}/query`;
-  return null; // SSE is handled via fetch + ReadableStream below
-}
-
-export async function* streamQuery(
-  question: string,
-  topK = 12,
-  sessionId?: string
-): AsyncGenerator<string> {
-  const res = await fetch(`${API_BASE}/query`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, top_k: topK, stream: true, session_id: sessionId }),
-  });
-
-  if (!res.ok || !res.body) throw new Error("Stream failed");
-
+async function readEvents(res: Response, onEvent: (e: AnswerEvent) => void): Promise<void> {
+  if (!res.body) throw new Error("Stream failed");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-
-  while (true) {
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    // Keep the last (possibly incomplete) line in the buffer.
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      // Do NOT trim: tokens carry significant leading/trailing whitespace.
-      const raw = line.slice(6);
-      if (raw === "[DONE]" || raw.startsWith("[SESSION:") || raw.startsWith("[ERROR]")) {
-        if (raw.startsWith("[ERROR]")) throw new Error(raw);
-        continue;
-      }
-      // Content tokens are JSON-encoded by the backend to preserve whitespace.
-      yield JSON.parse(raw) as string;
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      if (!part.startsWith("data: ")) continue;
+      const e = JSON.parse(part.slice(6)) as AnswerEvent;
+      if (e.type === "error") throw new Error("Stream failed");
+      onEvent(e);
     }
   }
+}
+
+async function postStream(path: string, body: unknown, onEvent: (e: AnswerEvent) => void): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 429) {
+    let detail: string | undefined;
+    try { detail = (await res.json())?.detail; } catch { /* plain text */ }
+    throw new RateLimitError(detail ?? "Too many questions. Please wait before asking again.");
+  }
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  await readEvents(res, onEvent);
+}
+
+/** A chat answer, written as the reader watches. */
+export function streamChat(question: string, sessionId: string | undefined, onEvent: (e: AnswerEvent) => void, topK = 12) {
+  return postStream("/query", { question, top_k: topK, stream: true, session_id: sessionId }, onEvent);
+}
+
+/** A remedies-page answer, written as the reader watches. */
+export function streamRemedy(question: string, history: string, onEvent: (e: AnswerEvent) => void) {
+  return postStream("/switchwords/ask/stream", { question, history }, onEvent);
 }
 
 // ── Knowledge Base ─────────────────────────────────────────────────────────
@@ -581,6 +586,32 @@ export interface ConversationDetail {
 }
 
 const withCreds: RequestInit = { credentials: "include" };
+
+export interface FeedbackIn {
+  kind: "answer" | "remedy" | "site";
+  rating?: "up" | "down";
+  message?: string;
+  page?: string;
+  question?: string;
+  answer?: string;
+  lang?: string;
+  visitor?: string;
+}
+
+/** A thumbs up or down on an answer, or a note about the site. */
+export async function sendFeedback(fb: FeedbackIn): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/feedback`, {
+      ...withCreds,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fb),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 export async function loginWithGoogle(credential: string): Promise<User> {
   const res = await fetch(`${API_BASE}/auth/google`, {

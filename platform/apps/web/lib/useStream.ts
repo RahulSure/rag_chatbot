@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useCallback, useRef } from "react";
-import { sendQuery, RateLimitError, SourceNode, type ConversationDetail } from "./api";
+import { streamChat, RateLimitError, SourceNode, type AnswerEvent, type ConversationDetail } from "./api";
+import { track } from "./track";
 
 export interface ChatMessage {
   id: string;
@@ -10,6 +11,10 @@ export interface ChatMessage {
   sources?: SourceNode[];
   suggestedQuestions?: string[];
   isStreaming?: boolean;
+  /** while streaming: what Sadhak is doing before (or after) the words appear */
+  stage?: "searching" | "writing" | "checking";
+  /** the question this answer replies to, sent with feedback on it */
+  question?: string;
   sessionId?: string;
   isRateLimit?: boolean;  // true when this message is a rate-limit notice
 }
@@ -40,32 +45,35 @@ export function useStreamChat(sessionIdRef: React.MutableRefObject<string | unde
         role: "assistant",
         content: "",
         isStreaming: true,
+        stage: "searching",
+        question,
       };
 
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
       setIsLoading(true);
       setError(null);
+      track("sadhak_asked");
 
+      const patch = (p: Partial<ChatMessage>) =>
+        setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, ...p } : m)));
+
+      let answered = false;
       try {
-        const response = await sendQuery(question, 12, sessionIdRef.current);
-        // The server picks the id for a new conversation (and replaces a stale one); keep using it.
-        if (response.session_id) sessionIdRef.current = response.session_id;
-
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  content: response.answer,
-                  sources: response.sources,
-                  suggestedQuestions: response.suggested_questions ?? [],
-                  isStreaming: false,
-                }
-              : m
-          )
-        );
+        await streamChat(question, sessionIdRef.current, (e: AnswerEvent) => {
+          if (e.type === "status") patch({ stage: e.stage });
+          else if (e.type === "text") patch({ content: e.text });
+          else if (e.type === "answer") {
+            answered = true;
+            // The server picks the id for a new conversation (and replaces a stale one); keep using it.
+            sessionIdRef.current = e.session_id;
+            patch({ content: e.answer, sources: e.sources, isStreaming: false, stage: undefined });
+          } else if (e.type === "suggested") patch({ suggestedQuestions: e.questions });
+        });
+        if (!answered) throw new Error("The answer was cut off");
       } catch (err) {
-        if (err instanceof RateLimitError) {
+        if (answered) {
+          // Only the follow-up suggestions were lost; the answer itself arrived whole.
+        } else if (err instanceof RateLimitError) {
           // Replace the blank assistant bubble with the rate-limit notice
           setMessages((prev) =>
             prev.map((m) =>
@@ -74,6 +82,7 @@ export function useStreamChat(sessionIdRef: React.MutableRefObject<string | unde
                     ...m,
                     content: err.message,
                     isStreaming: false,
+                    stage: undefined,
                     isRateLimit: true,
                   }
                 : m
@@ -89,6 +98,7 @@ export function useStreamChat(sessionIdRef: React.MutableRefObject<string | unde
                     ...m,
                     content: "I apologize — there was an error processing your question. Please try again.",
                     isStreaming: false,
+                    stage: undefined,
                   }
                 : m
             )

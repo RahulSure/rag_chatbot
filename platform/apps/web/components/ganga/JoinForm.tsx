@@ -119,6 +119,11 @@ export function JoinForm({ current, onSaved, onCancel }: {
           <input type="checkbox" checked={rules} onChange={(e) => setRules(e.target.checked)} required className="mt-1 h-4 w-4 accent-[rgb(var(--accent))]" />
           <span className="leading-relaxed text-cosmic-200">{t("ganga.rules")}</span>
         </label>
+        <p className="pl-7 text-xs leading-relaxed text-cosmic-500">
+          <Link href="/terms" className="underline underline-offset-2 hover:text-gold">{t("legal.terms")}</Link>
+          {" · "}
+          <Link href="/privacy" className="underline underline-offset-2 hover:text-gold">{t("legal.privacy")}</Link>
+        </p>
       </div>
 
       <div className="mt-5"><ErrorNote code={error} /></div>

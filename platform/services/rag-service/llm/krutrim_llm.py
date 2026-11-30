@@ -46,6 +46,8 @@ class OurLLM(CustomLLM):
             "max_tokens": kwargs.get("max_tokens", self.num_output),
             "stream": False,
         }
+        if kwargs.get("reasoning_effort"):
+            payload["reasoning_effort"] = kwargs["reasoning_effort"]
 
         try:
             response = requests.post(url, headers=headers, json=payload, timeout=120)
@@ -131,6 +133,8 @@ class OurLLM(CustomLLM):
             "max_tokens": kwargs.get("max_tokens", self.num_output),
             "stream": True,
         }
+        if kwargs.get("reasoning_effort"):
+            payload["reasoning_effort"] = kwargs["reasoning_effort"]
 
         accumulated_text = ""
 

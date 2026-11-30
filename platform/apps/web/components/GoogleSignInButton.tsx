@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GOOGLE_CLIENT_ID, loadGoogleIdentity, useAuth } from "@/lib/auth";
 import { useLanguage } from "@/lib/i18n";
@@ -75,6 +76,14 @@ export function GoogleSignInButton({ full = false }: { full?: boolean }) {
       {error && (
         <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
           {error}
+        </p>
+      )}
+      {full && (
+        <p className="mt-2 text-xs leading-relaxed text-cosmic-500">
+          {t("legal.signInNote")}{" "}
+          <Link href="/terms" className="underline underline-offset-2 hover:text-gold">{t("legal.terms")}</Link>
+          {" · "}
+          <Link href="/privacy" className="underline underline-offset-2 hover:text-gold">{t("legal.privacy")}</Link>
         </p>
       )}
     </div>
