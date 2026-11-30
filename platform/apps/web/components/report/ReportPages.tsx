@@ -13,6 +13,7 @@ import type { BirthChart, BirthDetails } from "@/lib/api";
 import { useLanguage, type Key, type Lang } from "@/lib/i18n";
 import { DEITY, KARAKAS, graha, say, sign } from "@/lib/jyotish-text";
 import { NAKSHATRAS, GANA_HI } from "@/lib/nakshatras";
+import { DASHA_THEME, LAGNA_NATURE, MOON_NATURE } from "@/lib/nature";
 import { LOSHU_LAYOUT, NUMBERS, PERSONAL_YEAR, PLANES, pick, type Reading } from "@/lib/numerology";
 import { NorthIndianChart } from "@/components/kundli/NorthIndianChart";
 
@@ -70,7 +71,7 @@ export interface ReportData {
 export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function ReportPages({ chart, birth, name, reading }, ref) {
   const { lang, t } = useLanguage();
   const hi = lang === "hi";
-  const total = 7;
+  const total = 8;
   const md = chart.dasha.mahadasha;
   const ad = chart.dasha.antardasha;
   const moon = chart.planets.find((p) => p.name === "Moon")!;
@@ -87,6 +88,8 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
   const list = (ps: string[]) => (ps.length ? ps.map((p) => graha(p, lang)).join(", ") : t("kt.none"));
   const lagnaIdx = SIGN_ORDER.indexOf(chart.ascendant.sign);
   const sav = Array.from({ length: 12 }, (_, h) => ({ house: h + 1, sign: SIGN_ORDER[(lagnaIdx + h) % 12], points: chart.ashtakavarga.sav[(lagnaIdx + h) % 12] }));
+  const lagnaNature = LAGNA_NATURE[chart.ascendant.sign];
+  const moonNature = MOON_NATURE[chart.moon_sign.sign];
   const tenth = chart.houses[9];
   const seventh = chart.houses[6];
 
@@ -141,8 +144,55 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
         <p className="mt-6 text-[11.5px] text-cosmic-500">{t("rep.generated")}: {fmtDate(new Date().toISOString(), lang)}</p>
       </Page>
 
-      {/* 2 · the birth chart */}
-      <Page n={2} total={total} title={t("rep.chartTitle")}>
+      {/* 2 · who you are: Lagna, Moon, nakshatra, and what this dasha asks */}
+      <Page n={2} total={total} title={t("rep.natureTitle")}>
+        <H2>{t("rep.natureTitle")}</H2>
+        <Lead>{t("rep.natureLead")}</Lead>
+
+        <div className="mt-5">
+          <Label>{t("rep.natureOuter")} · {t("kundli.lagna")} {sign(chart.ascendant.sign, lang)}</Label>
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-foreground">{say(lagnaNature.nature, lang)}</p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {([["rep.strengths", lagnaNature.strengths], ["rep.challenges", lagnaNature.challenges]] as const).map(([k, items]) => (
+              <div key={k} className="rounded-lg border border-line bg-surface px-4 py-3">
+                <Label>{t(k)}</Label>
+                <ul className="mt-1.5 space-y-1 text-[12.5px] text-cosmic-200">
+                  {items.map((it) => <li key={it[0]} className="flex gap-2"><span className="text-gold" aria-hidden="true">•</span>{say(it, lang)}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <dl className="mt-3 space-y-1.5 text-[12.5px] leading-relaxed">
+            <div><dt className="inline font-medium text-foreground">{t("rep.work")}: </dt><dd className="inline text-cosmic-200">{say(lagnaNature.work, lang)}</dd></div>
+            <div><dt className="inline font-medium text-foreground">{t("rep.love")}: </dt><dd className="inline text-cosmic-200">{say(lagnaNature.love, lang)}</dd></div>
+          </dl>
+        </div>
+
+        <div className="mt-6">
+          <Label>{t("rep.natureInner")} · {t("kundli.rashi")} {sign(chart.moon_sign.sign, lang)}</Label>
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-foreground">{say(moonNature.mind, lang)}</p>
+          <dl className="mt-2 space-y-1.5 text-[12.5px] leading-relaxed">
+            <div><dt className="inline font-medium text-foreground">{t("rep.unsettles")}: </dt><dd className="inline text-cosmic-200">{say(moonNature.unsettles, lang)}</dd></div>
+            <div><dt className="inline font-medium text-foreground">{t("rep.steadies")}: </dt><dd className="inline text-cosmic-200">{say(moonNature.steadies, lang)}</dd></div>
+          </dl>
+        </div>
+
+        <div className="mt-6">
+          <Label>{t("rep.natureDeep")} · {hi ? nak.hi : nak.name}</Label>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-cosmic-200">{say(nak.traits, lang)}</p>
+        </div>
+
+        {md && (
+          <div className="mt-6 rounded-lg border border-[#c9a46a] bg-[#f3e4c4] px-4 py-3">
+            <Label>{t("rep.natureNow")} · {graha(md.lord, lang)} {hi ? "महादशा" : "mahadasha"}</Label>
+            <p className="mt-1 text-[13px] leading-relaxed text-foreground">{say(DASHA_THEME[md.lord], lang)}</p>
+          </div>
+        )}
+        <p className="mt-4 text-[11px] leading-relaxed text-cosmic-500">{t("rep.natureNote")}</p>
+      </Page>
+
+      {/* 3 · the birth chart */}
+      <Page n={3} total={total} title={t("rep.chartTitle")}>
         <H2>{t("rep.chartTitle")}</H2>
         <Lead>{t("rep.chartHow")}</Lead>
         <div className="mt-4 grid grid-cols-[280px_1fr] gap-6">
@@ -196,7 +246,7 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
       </Page>
 
       {/* 3 · nakshatra, dashas, sade sati */}
-      <Page n={3} total={total} title={t("rep.dashaTitle")}>
+      <Page n={4} total={total} title={t("rep.dashaTitle")}>
         <H2>{t("rep.nakTitle")}: {hi ? nak.hi : nak.name}</H2>
         <div className="mt-4 grid grid-cols-4 gap-3">
           <Fact label={t("rep.nakLord")} value={graha(nak.lord, lang)} />
@@ -240,7 +290,7 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
       </Page>
 
       {/* 4 · navamsa, ishta devata, karakas, mangal dosha */}
-      <Page n={4} total={total} title={t("rep.ishtaTitle")}>
+      <Page n={5} total={total} title={t("rep.ishtaTitle")}>
         <div className="grid grid-cols-[270px_1fr] gap-6">
           <div>
             <H2>{t("rep.d9Title")}</H2>
@@ -298,7 +348,7 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
       </Page>
 
       {/* 5 · house strength, career and marriage */}
-      <Page n={5} total={total} title={t("rep.ashtakaTitle")}>
+      <Page n={6} total={total} title={t("rep.ashtakaTitle")}>
         <H2>{t("rep.ashtakaTitle")}</H2>
         <Lead>{t("kt.ashtakaLead")}</Lead>
         <p className="mt-1 text-[12px] text-cosmic-500">{t("rep.ashtakaKey")} · Σ {chart.ashtakavarga.total}</p>
@@ -346,7 +396,7 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
       </Page>
 
       {/* 6 · numerology */}
-      <Page n={6} total={total} title={t("rep.numTitle")}>
+      <Page n={7} total={total} title={t("rep.numTitle")}>
         <H2>{t("rep.numTitle")}</H2>
         <Lead>{t("rep.numAbout")}</Lead>
         <div className="mt-4 grid grid-cols-3 gap-3">
@@ -418,7 +468,7 @@ export const ReportPages = forwardRef<HTMLDivElement, ReportData>(function Repor
       </Page>
 
       {/* 7 · questions to take to Sadhak */}
-      <Page n={7} total={total} title={t("rep.askTitle")}>
+      <Page n={8} total={total} title={t("rep.askTitle")}>
         <H2>{t("rep.askTitle")}</H2>
         <Lead>{t("rep.askLead")}</Lead>
         <ol className="mt-5 space-y-3">
